@@ -9,6 +9,7 @@ import com.github.bhlangonijr.chesslib.move.Move
 /** Exact placement matching against mature legal-move generation. Ambiguity never becomes a guessed move. */
 class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emptyList()) {
     companion object {
+        const val LIMITED_RETRY_NS=1_000_000_000L
         fun describeMoves(fen: String,inputs: List<String>): String {
             val board=Board().apply{loadFromFen(fen)}
             val names=mapOf("PAWN" to "兵","KNIGHT" to "马","BISHOP" to "象","ROOK" to "车","QUEEN" to "后","KING" to "王")
@@ -29,6 +30,14 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
     init { moves.forEach { input -> val m = Move(input, board.sideToMove); require(board.doMove(m, true)); this.moves.add(input); positions.add(board.fen) } }
     data class Change(val kind: String, val moves: List<String> = emptyList(), val removed: List<String> = emptyList())
     private val failures=linkedMapOf<String,Change>()
+    // A search cut off by its node/time budget is retried after a short pause, not every frame (audit M9).
+    private val limitedFailures=linkedMapOf<String,Pair<Long,Change>>()
+    /**
+     * Returning to an earlier position means "undo" only in exercises. A complete game cannot
+     * take moves back, so a revisited position (review screen, sampling gap) becomes an
+     * unmatched frame for correction instead of truncating the mainline (audit M4).
+     */
+    var allowRollback=true
     var lastSearchNodes=0
         private set
     var lastSearchLimited=false
@@ -40,6 +49,10 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
         if (placement == current || maskedSameMatches(current,placement) || terminalMaskMatches(current,placement)) return Change("same")
         val key="$placement:$maxGap:$nodeBudget"
         failures[key]?.let{return it}
+        limitedFailures[key]?.let{(until,change)->
+            if(System.nanoTime()<until){lastSearchLimited=true;return change}
+            limitedFailures.remove(key)
+        }
         val observed=expand(placement)
         if(observed.length!=64 || observed.any{it !in ".?prnbqkPRNBQK"} ||
             observed.count{it=='K'}>1 || observed.count{it=='k'}>1 ||
@@ -107,6 +120,9 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
             if(!lastSearchLimited) {
                 if(failures.size>=16)failures.remove(failures.keys.first())
                 failures[key]=result
+            } else {
+                if(limitedFailures.size>=16)limitedFailures.remove(limitedFailures.keys.first())
+                limitedFailures[key]=System.nanoTime()+LIMITED_RETRY_NS to result
             }
             return result
         }
@@ -114,7 +130,7 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
             if(depth==3) {
                 // Exercises return to a previously observed position. Prefer that
                 // evidence over inventing a longer forward cycle.
-                rollback(placement)?.let{return it}
+                if(allowRollback)rollback(placement)?.let{return it}
                 deadline=System.nanoTime()+160_000_000L
             }
             search(depth)
@@ -122,14 +138,14 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
             if(matches.size>1)return failure("ambiguous")
             if(matches.size==1)return commit(matches.first())
         }
-        if(maxGap<3)rollback(placement)?.let{return it}
+        if(maxGap<3 && allowRollback)rollback(placement)?.let{return it}
         return failure("unmatched")
     }
     private fun rollback(placement: String): Change? {
         for(index in positions.lastIndex-1 downTo 0)if(positions[index].substringBefore(' ')==placement) {
             val removed=moves.drop(index)
             while(moves.size>index){moves.removeAt(moves.lastIndex);positions.removeAt(positions.lastIndex)}
-            board.loadFromFen(positions.last());failures.clear()
+            board.loadFromFen(positions.last());failures.clear();limitedFailures.clear()
             return Change("undo",removed=removed)
         }
         return null
@@ -139,7 +155,7 @@ class CaptureTracker(initialFen: String = Board().fen, moves: List<String> = emp
     }
     private fun commit(inputs: List<String>): Change {
         for (input in inputs) { check(board.doMove(Move(input, board.sideToMove), true)); moves.add(input); positions.add(board.fen) }
-        failures.clear()
+        failures.clear();limitedFailures.clear()
         return Change("move", inputs)
     }
     private fun terminalMaskMatches(expected: String,observed: String): Boolean {

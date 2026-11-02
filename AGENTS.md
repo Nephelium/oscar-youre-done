@@ -1,5 +1,7 @@
 # Project guide
 
+1.3.9: Audit fixes. Read `docs/oscar-maintenance-notes.md` first. Position legality lives in `review/core.js` (`positionProblem`/`engineProblem`), Android `PositionRules.kt` and iOS `ChessRules.position()`; keep the three in sync. The single version source is `review/version.json`. Run `npm test` (includes `tests/review-hardening.test.js`) and Android `AuditHardeningTest`. Android 1.3.9 is packaged; iOS source is updated without a new iOS binary or device validation.
+
 1.3.8: Single-game export offers PGN and SAN, each as file or clipboard text; remove the single-game JSON button while retaining global backups. `review/core.js` owns SAN formatting through chess.js; native clipboard bridges must report errors before success. Run `tests/review-export-options-smoke.js`, `tests/review-export-native-smoke.js` and Android `ClipboardExportTest`. Android 1.3.8 is packaged; iOS source is updated without a new iOS binary or device validation.
 
 1.3.6: core.js owns correctRecord/confirmIssue and terminal result recovery. Keep unrelated gaps and archive corrected mainlines. Legacy tail warnings resolve only with a legal terminal mainline; other issues require explicit confirmation. CapturePipeline freezes completed ordinary games while retaining exercise undo. Run review-correction.test.js, review-correction-smoke.js (CORRECTION_ANDROID=1 for installed APK), and TerminalCaptureTest.

@@ -46,12 +46,20 @@ class MainActivity: ComponentActivity() {
     private lateinit var updates: UpdateChecker
     @Volatile private var releasePage=ReleasePolicy.PAGE+"/latest"
     private val executor=Executors.newSingleThreadExecutor()
+    // Image recognition, crop suggestions and video seeking must not queue behind an engine search (audit M2).
+    private val visionExecutor=Executors.newSingleThreadExecutor()
+    private val versionName by lazy {runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()?:""}
     private var chooser: ValueCallback<Array<Uri>>?=null
     private var captureOptions="{}"
-    private var exporting=false
-    private var exportMime="text/plain"
-    private var ready=false
-    private var destroyed=false
+    @Volatile private var exporting=false
+    @Volatile private var exportMime="text/plain"
+    @Volatile private var ready=false
+    @Volatile private var destroyed=false
+    // Chunked export state (audit M1). Guarded by exportLock.
+    private val exportLock=Any()
+    private var exportStream: java.io.OutputStream?=null
+    private var exportName=""
+    private var exportBytes=0L
     private val exportFile get()=File(cacheDir,"pending-export.txt")
     private fun systemNight()=(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
     @Suppress("DEPRECATION")
@@ -77,7 +85,8 @@ class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store=GameStore(this);engine=StockfishEngine(applicationContext)
-        updates=UpdateChecker(this,packageManager.getPackageInfo(packageName,0).versionName?:"1.3.7")
+        updates=UpdateChecker(this,versionName)
+        CaptureService.onFinished={id->emit(JSONObject().put("type","captureFinished").put("gameId",id?:""))}
         captureOptions=savedInstanceState?.getString("captureOptions")?:"{}"
         exporting=savedInstanceState?.getBoolean("exporting")?:false
         if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false)
@@ -135,6 +144,7 @@ class MainActivity: ComponentActivity() {
                 .onFailure {message("未找到可用的浏览器")}
         }}
         @JavascriptInterface fun listGames(): String=store.list().toString()
+        @JavascriptInterface fun damagedGames(): String=JSONArray(store.damaged).toString()
         @JavascriptInterface fun deleteGame(id: String): String=runCatching {
             GameStore.requireEditable(id,CaptureService.instance?.snapshot(),VideoImporter.state)
             store.delete(id);""
@@ -149,7 +159,7 @@ class MainActivity: ComponentActivity() {
         }
         @JavascriptInterface fun status(): String=JSONObject().put("capture",CaptureService.instance?.snapshot()?:JSONObject().put("running",false))
             .put("nightMode",systemNight())
-            .put("video",VideoImporter.state).put("engine",engine.name).put("version",packageManager.getPackageInfo(packageName,0).versionName).put("themeReady",ThemeStore(this@MainActivity).exists()).put("moveFeedback",getSharedPreferences("capture",MODE_PRIVATE).getBoolean("moveFeedback",true)).put("overlay",Settings.canDrawOverlays(this@MainActivity)).toString()
+            .put("video",VideoImporter.state).put("engine",engine.name).put("version",versionName).put("themeReady",ThemeStore(this@MainActivity).exists()).put("moveFeedback",getSharedPreferences("capture",MODE_PRIVATE).getBoolean("moveFeedback",true)).put("overlay",Settings.canDrawOverlays(this@MainActivity)).toString()
         @JavascriptInterface fun setMoveFeedback(enabled: Boolean) {
             getSharedPreferences("capture",MODE_PRIVATE).edit().putBoolean("moveFeedback",enabled).apply()
             if(!enabled)runOnUiThread{CaptureService.instance?.clearFeedback()}
@@ -162,7 +172,7 @@ class MainActivity: ComponentActivity() {
             GameStore.requireEditable(record.getString("id"),active,VideoImporter.state)
             val board=Board().apply{loadFromFen(record.getString("initialFen"))}
             for(i in 0 until moves.length()) {val input=moves.getString(i);require(input.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?")));check(board.doMove(Move(input,board.sideToMove),true))}
-            store.save(record);""
+            store.save(record,keepAnalysis=true);""
         }.getOrElse {it.message?:"保存失败，请重试"}
         @JavascriptInterface fun analyze(request: String,gameId: String,fen: String,budget: Int) {
             if(!request.matches(Regex("[A-Za-z0-9_-]{1,100}")))return
@@ -220,7 +230,7 @@ class MainActivity: ComponentActivity() {
                 startService(Intent(this@MainActivity,CaptureService::class.java).setAction(action).putExtra("options",options.take(4000)))
         } }
         @JavascriptInterface fun capturePreview(): String=imageData(CaptureService.instance?.preview())
-        @JavascriptInterface fun suggestCrop(mode: String,requestId: Int) {executor.execute {
+        @JavascriptInterface fun suggestCrop(mode: String,requestId: Int) {visionExecutor.execute {
             val bitmap=when(mode){"video"->VideoImporter.previewCopy();"image"->ScreenshotImporter.previewCopy();else->CaptureService.instance?.preview()}
             if(bitmap!=null)try {
                 val region=runCatching{BoardRecognizer().locate(bitmap)}.getOrNull()
@@ -240,11 +250,11 @@ class MainActivity: ComponentActivity() {
             runCatching {startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="video/*"},PICK_VIDEO)}.onFailure{message("无法打开文件选择器")}
         } }
         @JavascriptInterface fun videoPreview(): String=imageData(VideoImporter.previewCopy())
-        @JavascriptInterface fun seekVideo(time: Long) {executor.execute {
+        @JavascriptInterface fun seekVideo(time: Long) {visionExecutor.execute {
             runCatching {VideoImporter.seek(applicationContext,time)}
                 .onSuccess{emit(JSONObject().put("type","videoPreviewUpdated"))}.onFailure{message(it.message?:"无法读取这一帧")}
         }}
-        @JavascriptInterface fun prepareVideo(options: String) {executor.execute {
+        @JavascriptInterface fun prepareVideo(options: String) {visionExecutor.execute {
             runCatching {VideoImporter.prepare(applicationContext,JSONObject(options))}
                 .onSuccess{emit(it.put("type","videoRecognized"))}.onFailure{emit(JSONObject().put("type","videoError").put("message",it.message?:"无法识别起始局面"))}
         }}
@@ -255,7 +265,7 @@ class MainActivity: ComponentActivity() {
             runCatching {startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {addCategory(Intent.CATEGORY_OPENABLE);type="image/*"},PICK_IMAGE)}.onFailure{message("无法打开图片选择器")}
         }}
         @JavascriptInterface fun imagePreview(): String=imageData(ScreenshotImporter.previewCopy())
-        @JavascriptInterface fun recognizeImage(options: String) {executor.execute {
+        @JavascriptInterface fun recognizeImage(options: String) {visionExecutor.execute {
             runCatching {ScreenshotImporter.recognize(applicationContext,JSONObject(options))}
                 .onSuccess{emit(it.put("type","imageRecognized"))}.onFailure{emit(JSONObject().put("type","imageError").put("message",it.message?:"图片识别失败"))}
         }}
@@ -273,13 +283,53 @@ class MainActivity: ComponentActivity() {
                 ""
             }.getOrElse {"无法复制到剪贴板，请重试或导出文件。"}
         }
-        @JavascriptInterface fun exportDocument(filename: String,content: String,mime: String) {runOnUiThread {
-            if(!ready || exporting || content.length>12*1024*1024)return@runOnUiThread
-            if(filename.contains('/') || filename.contains('\\') || filename.length>150)return@runOnUiThread
-            try {exportFile.writeText(content,Charsets.UTF_8);exportMime=when{mime=="application/json"->mime;filename.endsWith(".pgn",true)->"application/x-chess-pgn";else->"text/plain"};exporting=true
-                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type=exportMime;putExtra(Intent.EXTRA_TITLE,filename)},EXPORT)}
+        // Every export path returns "" or a message; nothing fails silently (audit M1).
+        // The file is written on this bridge thread, never on the UI thread (audit L13).
+        @JavascriptInterface fun exportDocument(filename: String,content: String,mime: String): String {
+            exportProblem(filename)?.let{return it}
+            val bytes=content.toByteArray(Charsets.UTF_8)
+            if(bytes.size>EXPORT_LIMIT)return "导出内容超过 32 MB"
+            return runCatching {synchronized(exportLock){abortExport();exportFile.writeBytes(bytes)};launchExport(filename,mime)}.getOrElse{"导出文件写入失败，请检查存储空间后重试"}
+        }
+        @JavascriptInterface fun exportBegin(filename: String,mime: String): String {
+            exportProblem(filename)?.let{return it}
+            return runCatching {synchronized(exportLock){
+                abortExport();exportStream=exportFile.outputStream().buffered();exportName=filename;exportMime=mime;exportBytes=0;""
+            }}.getOrElse{"导出文件写入失败，请检查存储空间后重试"}
+        }
+        @JavascriptInterface fun exportAppend(chunk: String): String=synchronized(exportLock) {
+            val out=exportStream?:return@synchronized "导出已中断，请重新导出"
+            val bytes=chunk.toByteArray(Charsets.UTF_8)
+            exportBytes+=bytes.size
+            if(exportBytes>EXPORT_LIMIT){abortExport();return@synchronized "导出内容超过 32 MB"}
+            runCatching{out.write(bytes);""}.getOrElse{abortExport();"导出文件写入失败，请检查存储空间后重试"}
+        }
+        @JavascriptInterface fun exportCommit(): String {
+            val name=synchronized(exportLock) {
+                val out=exportStream?:return "导出已中断，请重新导出"
+                val closed=runCatching{out.close()}.isSuccess;exportStream=null
+                if(!closed)return "导出文件写入失败，请检查存储空间后重试"
+                exportName
+            }
+            return launchExport(name,exportMime)
+        }
+        @JavascriptInterface fun exportAbort() {synchronized(exportLock){abortExport()}}
+    }
+    private fun exportProblem(filename: String): String? = when {
+        !ready -> "页面尚未就绪，请稍后重试"
+        exporting -> "上一份导出还在选择保存位置"
+        filename.contains('/') || filename.contains('\\') || filename.length>150 -> "文件名无效"
+        else -> null
+    }
+    private fun abortExport() {runCatching{exportStream?.close()};exportStream=null;exportBytes=0}
+    private fun launchExport(filename: String,mime: String): String {
+        exportMime=when{mime=="application/json"->mime;filename.endsWith(".pgn",true)->"application/x-chess-pgn";else->"text/plain"}
+        exporting=true
+        runOnUiThread {
+            try {startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type=exportMime;putExtra(Intent.EXTRA_TITLE,filename)},EXPORT)}
             catch(_: Exception){exporting=false;message("无法打开保存位置，请重试")}
-        } }
+        }
+        return ""
     }
     @Suppress("DEPRECATION")
     private fun launchCapture() {startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(),CAPTURE)}
@@ -324,7 +374,8 @@ class MainActivity: ComponentActivity() {
     override fun onStop() {CaptureService.appVisible=false;super.onStop()}
     override fun onPause() {engine.cancel();if(::web.isInitialized){web.evaluateJavascript("window.App && App.pause()",null);web.onPause()};super.onPause()}
     override fun onResume() {super.onResume();if(::web.isInitialized){web.onResume();web.evaluateJavascript("window.App && App.resume()",null)}}
-    override fun onDestroy() {destroyed=true;ready=false;chooser?.onReceiveValue(null);updates.close();engine.cancel();executor.shutdownNow();engine.close()
+    override fun onDestroy() {destroyed=true;ready=false;chooser?.onReceiveValue(null);updates.close();engine.cancel();executor.shutdownNow();visionExecutor.shutdownNow();engine.close()
+        CaptureService.onFinished=null;synchronized(exportLock){abortExport()}
         web.removeJavascriptInterface("SproutHost");web.destroy();super.onDestroy()}
-    companion object {const val URL="https://appassets.androidplatform.net/assets/review/index.html";const val PICK_TEXT=20;const val CAPTURE=21;const val EXPORT=22;const val PICK_VIDEO=23;const val NOTIFY=24;const val PICK_IMAGE=25}
+    companion object {const val URL="https://appassets.androidplatform.net/assets/review/index.html";const val PICK_TEXT=20;const val CAPTURE=21;const val EXPORT=22;const val PICK_VIDEO=23;const val NOTIFY=24;const val PICK_IMAGE=25;const val EXPORT_LIMIT=32*1024*1024}
 }

@@ -14,11 +14,26 @@ class GameStore(context: Context) {
         runCatching { JSONObject(AtomicFile(file(id)).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }) }.getOrNull()
     }
     fun list(): JSONArray = synchronized(lock) {
-        JSONArray(directory.listFiles()?.filter { it.name.endsWith(".json") }?.mapNotNull { read(it.nameWithoutExtension) }
-            ?.sortedByDescending { it.optLong("updatedAt") } ?: emptyList<JSONObject>())
+        val files = directory.listFiles()?.filter { it.isFile && it.name.endsWith(".json") } ?: emptyList()
+        val games = mutableListOf<JSONObject>(); val broken = mutableListOf<String>()
+        // Unreadable files stay on disk untouched and are reported by id (audit M5).
+        for (file in files) { val game = read(file.nameWithoutExtension); if (game != null) games.add(game) else broken.add(file.nameWithoutExtension) }
+        damaged = broken
+        JSONArray(games.sortedByDescending { it.optLong("updatedAt") })
     }
-    fun save(game: JSONObject) = synchronized(lock) {
+    /** Ids of record files that could not be parsed during the last [list]. */
+    @Volatile var damaged: List<String> = emptyList()
+        private set
+    /**
+     * [keepAnalysis] merges evaluations already on disk that are deeper than the incoming
+     * copy. The UI may save an older in-memory record while native analysis has merged
+     * newer results into the file (audit M12).
+     */
+    fun save(game: JSONObject, keepAnalysis: Boolean = false) = synchronized(lock) {
         require(game.optJSONArray("moves") != null)
+        if (keepAnalysis) read(game.getString("id"))?.optJSONObject("analysis")?.let { existing ->
+            game.put("analysis", mergeAnalyses(existing, game.optJSONObject("analysis") ?: JSONObject()))
+        }
         val bytes = game.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= 12 * 1024 * 1024)
         val atomic = AtomicFile(file(game.getString("id")))
@@ -45,6 +60,14 @@ class GameStore(context: Context) {
             check(video.optString("state")!="processing" || video.optString("gameId")=="" || video.optString("gameId")!=id) {
                 "请先停止录屏导入或等待完成，再编辑这篇手记"
             }
+        }
+        fun mergeAnalyses(existing: JSONObject, incoming: JSONObject): JSONObject {
+            for (fen in existing.keys()) {
+                val old = existing.optJSONObject(fen) ?: continue
+                val next = incoming.optJSONObject(fen)
+                if (next == null || !shouldReplaceAnalysis(old, next)) incoming.put(fen, old)
+            }
+            return incoming
         }
         fun shouldReplaceAnalysis(previous: JSONObject?, next: JSONObject): Boolean {
             if(previous==null || previous.optString("engine")!=next.optString("engine"))return true

@@ -24,10 +24,14 @@ def generate():
     build_number = os.environ.get('OSCAR_BUILD_NUMBER', '1')
     if not re.fullmatch(r'[1-9][0-9]{0,8}', build_number):
         raise ValueError('OSCAR_BUILD_NUMBER must be a positive integer of at most 9 digits')
+    # One version source for Android, iOS and the shared UI (audit L12).
+    app_version = json.loads((ROOT / 'review/version.json').read_text(encoding='utf-8'))['versionName']
     source, network = prepare()
     resources = BUILD / 'resources'
     web = resources / 'web'
-    shutil.copytree(ROOT / 'review', web / 'review', dirs_exist_ok=True)
+    # Artwork source sheets and prompts are not used at runtime (audit L10).
+    shutil.copytree(ROOT / 'review', web / 'review', dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('sheet-*.png', 'board-sheet-*.png', '*prompts.json', '*.md'))
     for name in ['duolingo-board-profile','duolingo-night-profile']:
         source_profile=ROOT/'review/assets'/f'{name}.json.gz'
         (web/'review/assets'/f'{name}.json').write_bytes(gzip.decompress(source_profile.read_bytes()))
@@ -47,7 +51,7 @@ def generate():
     (resources / 'Assets.xcassets/Contents.json').write_text(json.dumps({'info':{'author':'xcode','version':1}}))
     info = dict(CFBundleDisplayName='奥斯卡你完了', CFBundleName='Oscar', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                 CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundlePackageType='APPL',
-                CFBundleShortVersionString='1.3.8', CFBundleVersion=build_number,
+                CFBundleShortVersionString=app_version, CFBundleVersion=build_number,
                 LSRequiresIPhoneOS=True, UILaunchScreen={},
                 UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Oscar','UISceneDelegateClassName':'$(PRODUCT_MODULE_NAME).OscarSceneDelegate'}]}},
                 UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],

@@ -57,4 +57,37 @@ final class CoreTests: XCTestCase {
         let analysis = try store.read("test")?["analysis"] as? [String:[String:Any]]
         XCTAssertEqual((analysis?[ChessRules.startFEN]?["lines"] as? [[String:Any]])?.first?["depth"] as? Int, 20)
     }
+    // Audit M5: one unreadable file is reported and does not empty the list.
+    func testDamagedRecordIsReportedWithoutHidingOthers() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try GameStore(directory:dir, rules:rules())
+        defer { try? FileManager.default.removeItem(at:dir) }
+        try store.save(game())
+        try Data("{broken".utf8).write(to:dir.appendingPathComponent("broken.json"))
+        XCTAssertEqual(try store.list().count, 1)
+        XCTAssertEqual(store.damaged, ["broken"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath:dir.appendingPathComponent("broken.json").path))
+    }
+    // Audit M12: saving an older UI copy keeps deeper analysis already on disk.
+    func testUiSaveKeepsDeeperNativeAnalysis() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try GameStore(directory:dir, rules:rules())
+        defer { try? FileManager.default.removeItem(at:dir) }
+        try store.save(game())
+        try store.mergeAnalysis(id:"test", fen:ChessRules.startFEN, result:["engine":"Stockfish 19","lines":[["depth":22,"cp":15,"pv":[]]]])
+        var stale = game(); stale["title"] = "改名"
+        try store.save(stale, keepAnalysis:true)
+        let saved = try store.read("test")
+        XCTAssertEqual(saved?["title"] as? String, "改名")
+        let analysis = saved?["analysis"] as? [String:[String:Any]]
+        XCTAssertEqual((analysis?[ChessRules.startFEN]?["lines"] as? [[String:Any]])?.first?["depth"] as? Int, 22)
+    }
+    // Audit H2: illegal positions are flagged before they can reach the in-process engine.
+    func testIllegalPositionsAreFlagged() throws {
+        let rules = try rules()
+        XCTAssertNil(try rules.position(ChessRules.startFEN)["problem"] as? String)
+        XCTAssertNotNil(try rules.position("4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1")["problem"] as? String)
+        XCTAssertNil(try rules.position("4k3/8/8/8/8/8/4Q3/4K3 b - - 0 1")["problem"] as? String)
+        XCTAssertEqual(try rules.position("4k3/8/8/8/8/8/8/4K2R w KQ - 0 1")["engineFen"] as? String, "4k3/8/8/8/8/8/8/4K2R w K - 0 1")
+    }
 }

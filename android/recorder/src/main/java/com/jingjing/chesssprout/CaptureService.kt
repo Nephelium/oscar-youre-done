@@ -170,13 +170,22 @@ class CaptureService : Service() {
     }
     private fun action(action: String)=PendingIntent.getService(this,if(action=="stop")2 else 3,Intent(this,CaptureService::class.java).setAction(action),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun open()=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    private fun notification(): Notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_sprout).setContentTitle(if(paused)"奥斯卡你完了 · 已暂停" else "奥斯卡你完了 · 正在记录")
-        .setContentText(processingError?:pipeline?.message?:"等待棋盘").setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
+    // Pipeline state is written on the capture thread under this monitor; read it the same way (audit L2).
+    private fun notificationText()=synchronized(this){processingError?:pipeline?.message?:"等待棋盘"}
+    private fun notification(text: String=notificationText()): Notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_sprout).setContentTitle(if(paused)"奥斯卡你完了 · 已暂停" else "奥斯卡你完了 · 正在记录")
+        .setContentText(text).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true)
         .addAction(Notification.Action.Builder(null,if(paused)"继续" else "暂停",action("pause")).build())
         .addAction(Notification.Action.Builder(null,"结束记录",action("stop")).build()).build()
     private fun updateNotification() {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION,notification())
-        overlay?.text=when{paused->"Ⅱ 已暂停";processingError!=null->"◌ 正在重试";pipeline?.awaitingPosition==true->if(pipeline?.pendingFen==null)"◌ 识别题目" else "◌ 请确认局面";pipeline?.game?.getJSONObject("capture")?.optString("state")!="recording"->"◌ 寻找棋盘";pipeline?.message?.contains("校对")==true->"◌ 需校对";pipeline?.tracker?.moves?.isEmpty()!=false->"● 已就绪";else->"● ${pipeline?.confirmedPlies} 步"}
+        val (text,badge)=synchronized(this) {
+            val p=pipeline
+            notificationText() to when{paused->"Ⅱ 已暂停";processingError!=null->"◌ 正在重试";p==null->"◌ 寻找棋盘"
+                p.awaitingPosition->if(p.pendingFen==null)"◌ 识别题目" else "◌ 请确认局面"
+                p.game.getJSONObject("capture").optString("state")!="recording"->"◌ 寻找棋盘";p.message.contains("校对")->"◌ 需校对"
+                p.tracker.moves.isEmpty()->"● 已就绪";else->"● ${p.confirmedPlies} 步"}
+        }
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION,notification(text))
+        overlay?.text=badge
     }
     private fun showOverlay() {
         val density=resources.displayMetrics.density
@@ -205,19 +214,23 @@ class CaptureService : Service() {
         // The ImageReader owns the native memory currently read by the capture callback.
         // Close it on that same handler only after an in-flight copy has completed.
         handler.post {
+            var gameId: String?=null
             try {
-                synchronized(this) {pipeline?.finish(finishMessage);latest=null;frameConverter.close()}
+                synchronized(this) {gameId=pipeline?.game?.optString("id");pipeline?.finish(finishMessage);latest=null;frameConverter.close()}
             } catch(error: Exception) {android.util.Log.e("ChessSprout","Could not persist final recording",error)}
             finally {
                 reader?.setOnImageAvailableListener(null,null)
                 display?.release();reader?.close();projection?.stop()
                 instance=null;thread.quitSafely()
+                // The record is on disk and the instance is gone; the UI no longer guesses with a delay (audit L5).
+                runCatching{onFinished?.invoke(gameId)}
             }
         }
         super.onDestroy()
     }
     companion object {
         @Volatile var appVisible=false
+        @Volatile var onFinished: ((String?)->Unit)?=null
         const val CHANNEL="chesssprout-capture";const val NOTIFICATION=401
         @Volatile private var active: java.lang.ref.WeakReference<CaptureService>?=null
         var instance: CaptureService?

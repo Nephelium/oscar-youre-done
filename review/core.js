@@ -9,11 +9,99 @@
   const OPENING = ['e2e4','e7e5','g1f3','b8c6','f1c4','f8c5','c2c3'];
   const id = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   const uci = m => m.from + m.to + (m.promotion || '');
+  // Backups and imports share one byte limit on every platform (audit M1).
+  const BACKUP_LIMIT = 32 * 1024 * 1024, RECORD_LIMIT = 12 * 1024 * 1024, ANALYSIS_LIMIT = 7000, REVISION_LIMIT = 50;
+  const utf8Length = text => new TextEncoder().encode(String(text)).length;
   function move(game, input) {
     if (typeof input !== 'string' || input.length > 24) return null;
-    return /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(input)
+    const m = /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(input)
       ? game.move({from: input.slice(0, 2), to: input.slice(2, 4), promotion: input[4] || 'q'})
       : game.move(input, {sloppy: true});
+    // chess.js 0.12 lets the side to move capture a king in an illegal position.
+    if (m && m.captured === 'k') { game.undo(); return null; }
+    return m;
+  }
+  // ---- Position legality (audit H2/L1). chess.js only checks FEN syntax. ----
+  const sideName = c => c === 'w' ? '白方' : '黑方';
+  function expandPlacement(placement) {
+    return String(placement).split('/').map(rank => rank.replace(/[1-8]/g, n => '.'.repeat(Number(n))));
+  }
+  function inCheck(placement, turn) {
+    const fen = placement + ' ' + turn + ' - - 0 1', g = new Chess();
+    return g.validate_fen(fen).valid && g.load(fen) && g.in_check();
+  }
+  function castlingProblem(rows, castling) {
+    if (castling === '-') return null;
+    const at = (square) => rows[8 - Number(square[1])][square.charCodeAt(0) - 97];
+    const need = {K: ['e1', 'K', 'h1', 'R'], Q: ['e1', 'K', 'a1', 'R'], k: ['e8', 'k', 'h8', 'r'], q: ['e8', 'k', 'a8', 'r']};
+    for (const right of castling) {
+      const n = need[right];
+      if (!n || at(n[0]) !== n[1] || at(n[2]) !== n[3]) return right;
+    }
+    return null;
+  }
+  function enPassantValid(rows, turn, ep) {
+    if (ep === '-') return true;
+    const file = ep.charCodeAt(0) - 97, rank = Number(ep[1]);
+    if (turn === 'w' ? rank !== 6 : rank !== 3) return false;
+    const pawnRank = turn === 'w' ? 5 : 4, fromRank = turn === 'w' ? 7 : 2, pawn = turn === 'w' ? 'p' : 'P';
+    return rows[8 - pawnRank][file] === pawn && rows[8 - rank][file] === '.' && rows[8 - fromRank][file] === '.';
+  }
+  // Problems that make an engine or the rule libraries undefined.
+  function engineProblem(fen) {
+    const fields = String(fen || '').trim().split(/\s+/), g = new Chess();
+    if (fields.length !== 6 || !g.validate_fen(fields.join(' ')).valid) return '局面格式不正确。';
+    const rows = expandPlacement(fields[0]), flat = rows.join('');
+    if ((flat.match(/K/g) || []).length !== 1 || (flat.match(/k/g) || []).length !== 1) return '局面需要白王和黑王各一枚。';
+    if (/[pP]/.test(rows[0] + rows[7])) return '第 1 横排和第 8 横排不能有兵。';
+    const other = fields[1] === 'w' ? 'b' : 'w';
+    if (inCheck(fields[0], other)) return '轮到' + sideName(fields[1]) + '走，但' + sideName(other) + '的王正被将军。请改为' + sideName(other) + '先走，或核对棋子。';
+    if (castlingProblem(rows, fields[2])) return '易位权与王、车的位置不符。';
+    return null;
+  }
+  function positionProblem(fen) {
+    const problem = engineProblem(fen);
+    if (problem) return problem;
+    const fields = String(fen).trim().split(/\s+/);
+    if (!enPassantValid(expandPlacement(fields[0]), fields[1], fields[3])) return '吃过路兵格与棋子位置不符。';
+    return null;
+  }
+  function checkPosition(fen) { const problem = positionProblem(fen); if (problem) throw Error(problem); return fen; }
+  // Drop rights that the pieces contradict. Used for legacy records only.
+  function sanitizeRights(fen) {
+    const fields = String(fen).trim().split(/\s+/);
+    if (fields.length !== 6) return fen;
+    const rows = expandPlacement(fields[0]);
+    if (rows.length !== 8 || rows.some(r => r.length !== 8)) return fen;
+    let castling = fields[2] === '-' ? '' : fields[2];
+    for (let bad = castlingProblem(rows, castling || '-'); bad; bad = castlingProblem(rows, castling || '-')) castling = castling.replace(bad, '');
+    fields[2] = castling || '-';
+    if (!enPassantValid(rows, fields[1], fields[3])) fields[3] = '-';
+    return fields.join(' ');
+  }
+  // The side in check must be the side to move. Returns null when undecidable.
+  function inferTurn(placement) {
+    placement = String(placement).split(/\s+/)[0];
+    const white = inCheck(placement, 'w'), black = inCheck(placement, 'b');
+    return white && !black ? 'w' : black && !white ? 'b' : null;
+  }
+  // ---- Shared replay cache (audit H1). Rows are frozen and copied by callers. ----
+  const REPLAY_LIMIT = 400, replays = new Map();
+  function replay(initialFen, inputs) {
+    const key = initialFen + '|' + inputs.join(' ');
+    const hit = replays.get(key);
+    if (hit) { replays.delete(key); replays.set(key, hit); return hit; }
+    const g = new Chess(initialFen), rows = [Object.freeze({ply: 0, fen: g.fen()})], ucis = [];
+    inputs.forEach((input, i) => {
+      const before = g.fen(), moveNumber = Number(before.split(' ')[5]), m = move(g, input);
+      if (!m) { const error = Error('第 ' + (i + 1) + ' 步无法合法重放。'); error.ply = i + 1; throw error; }
+      ucis.push(uci(m));
+      rows.push(Object.freeze({ply: i+1, moveNumber, move: input, san: m.san, color: m.color, piece:m.piece, from:m.from, to:m.to, promotion:m.promotion, captured:m.captured, flags:m.flags, check:g.in_check(), mate:g.in_checkmate(), fen: g.fen()}));
+    });
+    const result = {rows, ucis, terminal: terminalResult(g)};
+    replays.set(key, result);
+    if (replays.size > REPLAY_LIMIT) replays.delete(replays.keys().next().value);
+    return result;
   }
   function position(record, ply = record.moves.length, branch = []) {
     const game = new Chess(record.initialFen || START);
@@ -22,12 +110,21 @@
   }
   function validate(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.moves) || raw.moves.length > 6000) throw Error('对局格式不正确。');
-    const initialFen = raw.initialFen || START;
+    let initialFen = raw.initialFen || START;
     const check = new Chess();
     if (!check.validate_fen(initialFen).valid) throw Error('起始 FEN 无效。');
-    const game = new Chess(initialFen), moves = [];
+    const game = new Chess(initialFen);
     for (const side of ['w','b']) if (game.board().flat().filter(p=>p?.color===side&&p.type==='k').length!==1) throw Error('局面需要白王和黑王各一枚。');
-    for (const input of raw.moves) { const m = move(game, input); if (!m) throw Error('第 ' + (moves.length + 1) + ' 步无法合法重放。'); moves.push(uci(m)); }
+    // Legacy rights that contradict the pieces make engines undefined. Remove
+    // them unless the stored mainline itself depends on the old value.
+    let replayed;
+    const cleaned = sanitizeRights(initialFen);
+    try { replayed = replay(cleaned, raw.moves); initialFen = cleaned; }
+    catch (error) {
+      if (cleaned === initialFen) throw Error(error.message || '棋谱无法重放。');
+      replayed = replay(initialFen, raw.moves);
+    }
+    const moves = replayed.ucis.slice();
     const record = {
       schema: 1, id: /^[a-zA-Z0-9_-]{1,80}$/.test(raw.id || '') ? raw.id : id(),
       title: String(raw.title || '新的对局').slice(0, 100), source: String(raw.source || '手动录入').slice(0, 50),
@@ -37,8 +134,20 @@
       notebook: ['game','practice'].includes(raw.notebook)?raw.notebook:(raw.capture?.mode==='position'||initialFen!==START?'practice':'game'),
       capture: raw.capture && typeof raw.capture === 'object' ? raw.capture : null
     };
+    (Array.isArray(raw.branches) ? raw.branches : []).slice(0, 200).forEach(b => {
+      if (!b || typeof b !== 'object' || !Number.isInteger(b.at) || b.at < 0 || b.at > moves.length || !Array.isArray(b.moves) || !b.moves.length || b.moves.length > 600) return;
+      try { replay(initialFen, moves.slice(0, b.at).concat(b.moves)); record.branches.push({id: String(b.id || id()), at: b.at, name: String(b.name || '新的变化').slice(0,80), moves: b.moves.slice()}); } catch (_) { /* Invalid optional variation is not a valid mainline. */ }
+    });
+    compactBranches(record);
     if (raw.analysis && typeof raw.analysis === 'object') {
-      Object.entries(raw.analysis).slice(0, 7000).forEach(([fen, value]) => {
+      let entries = Object.entries(raw.analysis);
+      if (entries.length > ANALYSIS_LIMIT) {
+        // Keep positions that are still on the board first, then the newest entries (audit L11).
+        const used = new Set(replayed.rows.map(r => r.fen));
+        record.branches.forEach(b => { try { replay(initialFen, moves.slice(0, b.at).concat(b.moves)).rows.forEach(r => used.add(r.fen)); } catch (_) { /* validated above */ } });
+        entries = entries.filter(([fen]) => used.has(fen)).concat(entries.filter(([fen]) => !used.has(fen)).reverse());
+      }
+      entries.slice(0, ANALYSIS_LIMIT).forEach(([fen, value]) => {
         if (check.validate_fen(fen).valid && value && Array.isArray(value.lines)) {
           record.analysis[fen] = {engine: String(value.engine || 'Stockfish').slice(0,80), budget: Number(value.budget) || 0,
             lines: value.lines.filter(l => l && typeof l === 'object').slice(0, 3).map(l => ({cp: Number.isFinite(l.cp) ? l.cp : null, mate: Number.isFinite(l.mate) ? l.mate : null,
@@ -47,15 +156,10 @@
         }
       });
     }
-    (Array.isArray(raw.branches) ? raw.branches : []).slice(0, 200).forEach(b => {
-      if (!b || typeof b !== 'object' || !Number.isInteger(b.at) || b.at < 0 || b.at > moves.length || !Array.isArray(b.moves) || !b.moves.length || b.moves.length > 600) return;
-      try { const g = position(record, b.at, b.moves); if (g) record.branches.push({id: String(b.id || id()), at: b.at, name: String(b.name || '新的变化').slice(0,80), moves: b.moves.slice()}); } catch (_) { /* Invalid optional variation is not a valid mainline. */ }
-    });
-    compactBranches(record);
     record.issues = (Array.isArray(raw.issues) ? raw.issues : []).slice(0, 500).filter(x => x && typeof x === 'object').map(x => ({...x, message: String(x.message || '请核对这段棋谱').slice(0,300)}));
-    record.revisions = Array.isArray(raw.revisions) ? raw.revisions : [];
+    record.revisions = (Array.isArray(raw.revisions) ? raw.revisions : []).slice(-REVISION_LIMIT);
     record.undoEvents = Array.isArray(raw.undoEvents) ? raw.undoEvents : [];
-    const terminal = terminalResult(game);
+    const terminal = replayed.terminal;
     if (terminal) {
       record.result = terminal;
       // Legacy end-of-capture warnings have no target placement. Keep the issue
@@ -79,7 +183,7 @@
   }
   function archiveCorrection(record) {
     return (record.revisions||[]).concat({at:Date.now(),moves:record.moves.slice(),result:record.result,
-      issues:record.issues.map(x=>({...x})),branches:record.branches.map(b=>({...b,moves:b.moves.slice()}))});
+      issues:record.issues.map(x=>({...x})),branches:record.branches.map(b=>({...b,moves:b.moves.slice()}))}).slice(-REVISION_LIMIT);
   }
   function confirmIssue(record, index) {
     if (!Number.isInteger(index) || !record.issues[index] || record.issues[index].resolved) throw Error('这处提示已更新，请重新打开校对。');
@@ -109,7 +213,7 @@
   function create(title = '新的对局') { return validate({title, moves: []}); }
   function importText(text) {
     text = String(text).trim();
-    if (!text || new TextEncoder().encode(text).length > 12 * 1024 * 1024) throw Error('请选择小于 12 MB 的棋谱或备份。');
+    if (!text || utf8Length(text) > BACKUP_LIMIT) throw Error('请选择小于 32 MB 的棋谱或备份。');
     if (text[0] === '{' || text[0] === '[' && !/^\[\w+\s+"/.test(text)) {
       let data; try { data = JSON.parse(text); } catch (_) { throw Error('JSON 内容不完整。'); }
       const records = data.games || (Array.isArray(data) ? data : [data]);
@@ -117,7 +221,7 @@
       return records.map(validate);
     }
     const g = new Chess();
-    if (g.validate_fen(text).valid) return [validate({title: '导入的局面', source: 'FEN', initialFen: text, moves: []})];
+    if (g.validate_fen(text).valid) return [validate({title: '导入的局面', source: 'FEN', initialFen: checkPosition(text), moves: []})];
     if (!g.load_pgn(text, {sloppy: true})) throw Error('PGN 无法解析，请检查走法或改用 FEN。');
     const h = g.header();
     return [validate({title: h.Event || '导入的棋谱', source: 'PGN', initialFen: h.FEN || START,
@@ -199,17 +303,20 @@
     const tone = best || loss < 90 ? 'good' : loss < 180 ? 'soft' : 'bad';
     return {loss, label, tone, best};
   }
+  // Replay is cached by initialFen + moves; evaluations and reviews are attached
+  // per call because analysis objects change in place.
   function timeline(record) {
-    const g = new Chess(record.initialFen), rows = [{ply: 0, fen: g.fen(), evaluation: record.analysis[g.fen()]}];
-    let book = record.initialFen === START;
-    record.moves.forEach((input, i) => {
-      const before = g.fen(), moveNumber = Number(before.split(' ')[5]), m = move(g, input); if (!m) throw Error('棋谱无法重放。');
-      book = book && OPENING[i] === uci(m);
-      const review = assess(record.analysis[before], record.analysis[g.fen()], m.color, input);
+    let base;
+    try { base = replay(record.initialFen || START, record.moves); } catch (_) { throw Error('棋谱无法重放。'); }
+    const analysis = record.analysis || {};
+    let book = (record.initialFen || START) === START;
+    return base.rows.map((r, i) => {
+      if (!i) return {...r, evaluation: analysis[r.fen]};
+      book = book && OPENING[i-1] === base.ucis[i-1];
+      const review = assess(analysis[base.rows[i-1].fen], analysis[r.fen], r.color, r.move);
       if(book && review && review.loss < 90)Object.assign(review,{book:true,label:'理论走法',tone:'book'});
-      rows.push({ply: i+1, moveNumber, move: input, san: m.san, color: m.color, piece:m.piece, from:m.from, to:m.to, promotion:m.promotion, captured:m.captured, flags:m.flags, check:g.in_check(), mate:g.in_checkmate(), fen: g.fen(), evaluation: record.analysis[g.fen()], review});
+      return {...r, evaluation: analysis[r.fen], review};
     });
-    return rows;
   }
   function moveSymbol(review) {return !review?'':review.book?'▤':review.best?'★':review.loss>=350?'??':review.loss>=180?'?':review.loss>=90?'?!':review.loss<30?'!':'✓';}
   function summary(record, side = record.side, cachedRows = null) {
@@ -247,7 +354,6 @@
     });
   }
   const PIECES={p:'兵',n:'马',b:'象',r:'车',q:'后',k:'王'},VALUES={p:1,n:3,b:3,r:5,q:9,k:0};
-  const sideName=c=>c==='w'?'白方':'黑方';
   function describeMove(m) {
     if(m.flags?.includes('k'))return sideName(m.color)+'短易位，王与车同时调位';
     if(m.flags?.includes('q'))return sideName(m.color)+'长易位，王与车同时调位';
@@ -327,7 +433,7 @@
   }
   function fromPlacement(placement, turn = 'w', castling = '-', ep = '-') {
     const fen = placement + ' ' + turn + ' ' + castling + ' ' + ep + ' 0 1';
-    const test = new Chess(); if (!test.validate_fen(fen).valid) throw Error('局面格式不正确。'); return fen;
+    const test = new Chess(); if (!test.validate_fen(fen).valid) throw Error('局面格式不正确。'); return checkPosition(fen);
   }
   function demo() {
     const record = importText('[Event "18 回合的王翼攻势"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 d6 5. d4 Nf6 6. dxc5 Bg4 7. h3 O-O 8. hxg4 Qd7 9. Be2 Rad8 10. Nbd2 d5 11. Nh2 Rde8 12. g5 Ng4 13. Nxg4 b5 14. exd5 Qe7 15. Ne4 Nb8 16. Qd3 Qxg5 17. Nef6+ gxf6 18. Qxh7# 1-0')[0];
@@ -335,5 +441,5 @@
     if(demoData && JSON.stringify(record.moves)===JSON.stringify(demoData.moves))record.analysis=JSON.parse(JSON.stringify(demoData.analysis));
     return record;
   }
-  return {START, id, uci, move, position, validate, terminalResult, issueAnchor, correctRecord, confirmIssue, create, importText, prepareImport, toPgn, toSan, lineSan, numeric, viewNumeric, displayScore, probabilities, validWdl, assess, timeline, summary, moveFacts, variationRows, evaluationChange, keyMoments, explainMove, shouldStoreBranch, addBranch, compactBranches, fromPlacement, moveSymbol, demo};
+  return {START, BACKUP_LIMIT, RECORD_LIMIT, utf8Length, positionProblem, engineProblem, checkPosition, sanitizeRights, inferTurn, id, uci, move, position, validate, terminalResult, issueAnchor, correctRecord, confirmIssue, create, importText, prepareImport, toPgn, toSan, lineSan, numeric, viewNumeric, displayScore, probabilities, validWdl, assess, timeline, summary, moveFacts, variationRows, evaluationChange, keyMoments, explainMove, shouldStoreBranch, addBranch, compactBranches, fromPlacement, moveSymbol, demo};
 });

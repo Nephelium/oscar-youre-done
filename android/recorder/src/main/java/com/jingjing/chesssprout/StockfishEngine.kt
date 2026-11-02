@@ -35,7 +35,14 @@ class StockfishEngine(private val context: Context) {
     val generation = AtomicInteger(0)
     @Volatile var name = if(android.os.Build.SUPPORTED_ABIS.firstOrNull()=="x86_64")"Stockfish 16.1" else "Stockfish 19"
     private fun send(command: String) { synchronized(this) { writer?.apply { write(command); newLine(); flush() } ?: error("引擎尚未启动") } }
-    fun cancel() { generation.incrementAndGet(); runCatching { send("stop") } }
+    // cancel() and the final token check before "go" share one lock. A cancel either
+    // prevents "go" or its "stop" is written after "go"; Stockfish ignores a stop
+    // received while idle, so a lost stop would leave an infinite search running (audit M2).
+    private val searchLock = Any()
+    fun cancel() { synchronized(searchLock) { generation.incrementAndGet(); runCatching { send("stop") } } }
+    private fun go(token: Int, command: String, paused: String) {
+        synchronized(searchLock) { check(token == generation.get()) { paused }; send(command) }
+    }
     private fun start() {
         if (process?.isAlive == true) return
         val binary = File(context.applicationInfo.nativeLibraryDir, "libstockfish.so")
@@ -65,19 +72,39 @@ class StockfishEngine(private val context: Context) {
         send("setoption name MultiPV value 3")
         if (options.any { it.startsWith("option name UCI_ShowWDL ") }) send("setoption name UCI_ShowWDL value true")
         val networkDir = File(context.filesDir, "networks").apply { mkdirs() }
-        val networkFiles = runCatching { context.assets.list("networks")?.toList() ?: emptyList() }.getOrDefault(emptyList())
-        for (network in networkFiles) {
-            val target = File(networkDir, network)
-            if (!target.isFile) context.assets.open("networks/$network").use { source -> target.outputStream().use { source.copyTo(it) } }
+        val bundled = runCatching { context.assets.list("networks")?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        // Only the networks this engine build names as defaults are needed. ARM64
+        // Stockfish 19 embeds its own; earlier versions copied ~69 MB anyway (audit M3).
+        val referenced = bundled.filter { network -> options.any { (it.contains("name EvalFile ") || it.contains("name EvalFileSmall ")) && it.contains(network) } }
+        val keep = referenced.flatMap { listOf(it, "$it.ok") }.toSet()
+        networkDir.listFiles()?.filter { it.isFile && it.name !in keep }?.forEach { it.delete() }
+        for (network in referenced) {
+            val target = installNetwork(networkDir, network)
             if (options.any { it.contains("name EvalFile ") && it.contains(network) }) send("setoption name EvalFile value ${target.absolutePath}")
             if (options.any { it.contains("name EvalFileSmall ") && it.contains(network) }) send("setoption name EvalFileSmall value ${target.absolutePath}")
         }
         send("isready"); waitUntil(25000) { it == "readyok" }
     }
+    // Copy to a temporary file, verify the byte count, then rename. A marker records the
+    // verified size so a truncated copy from an interrupted start is replaced (audit M3).
+    private fun installNetwork(directory: File, network: String): File {
+        val target = File(directory, network); val marker = File(directory, "$network.ok")
+        val verified = runCatching { marker.readText().trim().toLong() }.getOrNull()
+        if (target.isFile && verified == target.length()) return target
+        marker.delete()
+        val temp = File(directory, "$network.tmp")
+        val copied = context.assets.open("networks/$network").use { source -> temp.outputStream().use { source.copyTo(it) } }
+        check(copied > 0 && temp.length() == copied) { "引擎网络文件复制不完整，请重试" }
+        if (!temp.renameTo(target)) { target.delete(); check(temp.renameTo(target)) { "引擎网络文件写入失败，请重试" } }
+        marker.writeText(copied.toString())
+        return target
+    }
     fun analyze(fen: String, budget: Int, token: Int, depthLimit: Int? = null, infinite: Boolean = false, onUpdate: ((JSONObject)->Unit)? = null): JSONObject {
         require(depthLimit == null || depthLimit in 1..40)
         require(fen.length < 140 && !fen.contains('\n') && !fen.contains('\r'))
-        val board = Board().apply { loadFromFen(fen) }
+        PositionRules.problem(fen)?.let { error("这个局面无法分析：$it") }
+        val engineFen = PositionRules.sanitize(fen)
+        val board = Board().apply { loadFromFen(engineFen) }
         if (board.isMated || board.isStaleMate || board.isDraw) {
             val mate = if (board.isMated) (if (fen.split(' ')[1] == "w") -1 else 1) else null
             return JSONObject().put("engine", name).put("budget", budget).put("lines", JSONArray().put(JSONObject().put("depth",0)
@@ -91,8 +118,8 @@ class StockfishEngine(private val context: Context) {
             send("setoption name UCI_LimitStrength value false")
             send("setoption name MultiPV value 3")
             send("isready"); waitUntil(5000) { it == "readyok" }
-            send("position fen $fen")
-            send(if(infinite) "go infinite" else "go movetime ${budget.coerceIn(200, 5000)}${depthLimit?.let { " depth $it" } ?: ""}")
+            send("position fen $engineFen")
+            go(token, if(infinite) "go infinite" else "go movetime ${budget.coerceIn(200, 5000)}${depthLimit?.let { " depth $it" } ?: ""}", "分析已暂停")
             val results = sortedMapOf<Int, UciLine>()
             val started=System.nanoTime();var lastUpdate=0L
             fun result(elapsed: Int): JSONObject = JSONObject().put("engine", name).put("budget", elapsed).put("lines", JSONArray(results.values.take(3).map { l ->
@@ -121,6 +148,7 @@ class StockfishEngine(private val context: Context) {
         require(initialFen.length < 140 && !initialFen.contains('\n') && !initialFen.contains('\r'))
         require(moves.size <= 6000 && moves.all { it.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?")) })
         require(skill in 0..20)
+        PositionRules.problem(initialFen)?.let { error("这个局面无法对战：$it") }
         val board = Board().apply { loadFromFen(initialFen) }
         for (move in moves) check(board.doMove(com.github.bhlangonijr.chesslib.move.Move(move, board.sideToMove), true)) { "对局走法无法重放" }
         check(!board.isMated && !board.isDraw && !board.isStaleMate) { "对局已经结束" }
@@ -131,8 +159,8 @@ class StockfishEngine(private val context: Context) {
             send("setoption name Skill Level value $skill")
             send("setoption name MultiPV value 1")
             send("isready"); waitUntil(5000) { it == "readyok" }
-            send("position fen $initialFen${if(moves.isEmpty()) "" else " moves ${moves.joinToString(" ")}"}")
-            send("go movetime ${350 + skill * 25}")
+            send("position fen ${PositionRules.sanitize(initialFen)}${if(moves.isEmpty()) "" else " moves ${moves.joinToString(" ")}"}")
+            go(token, "go movetime ${350 + skill * 25}", "对战已暂停")
             var best = ""
             waitUntil(16000) { line ->
                 if (line.startsWith("bestmove ")) { best=line.split(' ').getOrElse(1){""};true } else false

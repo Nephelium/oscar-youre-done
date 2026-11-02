@@ -105,7 +105,15 @@ public final class ChessRules {
           }
           return {kind:'unmatched'};
         }),
-        position:safe(function (fen,moves) { return describe(board(fen,moves)); }),
+        // problem: states the engine cannot search; strictProblem: also checks en passant
+        // for newly confirmed starts; engineFen: start FEN without contradicted rights (audit H2/L1).
+        position:safe(function (fen,moves) {
+          var state=describe(board(fen,moves));
+          state.problem=Sprout.engineProblem(state.fen);
+          state.strictProblem=Sprout.positionProblem(fen);
+          state.engineFen=Sprout.sanitizeRights(fen);
+          return state;
+        }),
         successors:safe(function (fen) {
           var g=board(fen), positions=[];
           for(var m of g.moves({verbose:true})) {

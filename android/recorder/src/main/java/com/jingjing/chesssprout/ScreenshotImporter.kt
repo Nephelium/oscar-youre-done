@@ -60,6 +60,7 @@ object ScreenshotImporter {
     }
     @Synchronized fun confirm(context: Context,options: JSONObject): JSONObject {
         val fen=options.getString("fen");require(fen.substringBefore(' ')==pendingFen?.substringBefore(' ')){"请先识别截图中的局面"}
+        PositionRules.strictProblem(fen)?.let{throw IllegalArgumentException(it)}
         val board=CaptureTracker(fen).board
         val original=image?:error("请重新选择截图");val rect=region?:error("请先框选棋盘")
         val id="g"+UUID.randomUUID().toString().replace("-","");val now=System.currentTimeMillis()
@@ -70,6 +71,8 @@ object ScreenshotImporter {
         val game=JSONObject().put("schema",1).put("id",id).put("title","截图里的练习").put("source","截图").put("notebook","practice")
             .put("createdAt",now).put("updatedAt",now).put("initialFen",board.fen).put("moves",JSONArray()).put("result","*").put("side",options.optString("side","w"))
             .put("analysis",JSONObject()).put("branches",JSONArray()).put("issues",JSONArray()).put("capture",JSONObject().put("mode","position").put("state","image").put("image",fileName))
-        GameStore(context).save(game);pendingFen=null;return game
+        GameStore(context).save(game);pendingFen=null
+        image?.recycle();image=null;region=null
+        return game
     }
 }

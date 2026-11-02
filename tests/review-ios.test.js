@@ -19,3 +19,7 @@ test('iOS clipboard bridge synchronously preserves notation and propagates nativ
  assert.equal(host.copyText(text),'');assert.equal(calls[0].method,'copyText');assert.deepEqual(Array.from(calls[0].args),[text]);assert.equal(sent.length,0);
  assert.throws(()=>setup(()=>JSON.stringify({error:'无法复制'})).host.copyText(text),/无法复制/);
 });
+test('iOS bridge reports unreadable records synchronously (audit M5)',()=>{
+ const calls=[],{host}=setup(text=>{calls.push(JSON.parse(text.slice('oscar-native:'.length)));return JSON.stringify({value:'["broken"]'});});
+ assert.equal(host.damagedGames(),'["broken"]');assert.equal(calls[0].method,'damagedGames');
+});

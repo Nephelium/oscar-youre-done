@@ -68,7 +68,8 @@ object VideoImporter {
         prepared=JSONObject(options.toString()).put("side",side).put("startMs",previewTime)
         recognizer.region?.let{prepared!!.put("region",JSONObject().put("left",it.left.toDouble()).put("top",it.top.toDouble())
             .put("right",it.right.toDouble()).put("bottom",it.bottom.toDouble()))}
-        state.put("state","awaiting")
+        // Published state objects are never mutated; status() may be serialising them (audit L3).
+        state=JSONObject(state.toString()).put("state","awaiting")
         return JSONObject().put("fen",pendingFen).put("side",side)
     }
     private fun readFrame(retriever: MediaMetadataRetriever,time: Long): Bitmap? {
@@ -94,12 +95,14 @@ object VideoImporter {
     }
     fun cancel() {cancelled=true}
     fun run(context: Context,options: JSONObject) {
-        val uri=selected?:error("请先选择录屏")
+        val (chosen,expected,preparedOptions)=synchronized(this){Triple(selected,pendingFen,prepared)}
+        val uri=chosen?:error("请先选择录屏")
         check(state.optString("state")=="awaiting") { "请先识别并确认起始局面" }
         val confirmed=options.getString("confirmFen")
-        require(confirmed.substringBefore(' ')==pendingFen?.substringBefore(' ')){"棋子位置变化后请重新识别"}
+        require(confirmed.substringBefore(' ')==expected?.substringBefore(' ')){"棋子位置变化后请重新识别"}
+        PositionRules.strictProblem(confirmed)?.let{throw IllegalArgumentException(it)}
         val normalized=CaptureTracker(confirmed).board.fen
-        val captureOptions=JSONObject(requireNotNull(prepared).toString()).put("initialFen",normalized)
+        val captureOptions=JSONObject(requireNotNull(preparedOptions).toString()).put("initialFen",normalized)
             .put("mode",if(normalized==com.github.bhlangonijr.chesslib.Board().fen)"game" else "position")
         cancelled=false
         state=JSONObject().put("state","processing").put("progress",0).put("message","正在识别录屏")
@@ -132,11 +135,17 @@ object VideoImporter {
                     .put("classifiedFrames",pipeline.recognizer.classifiedFrames).put("reusedFrames",pipeline.recognizer.reusedFrames)
                     .put("convertedFrames",reader?.convertedFrames).put("reusedRgbFrames",reader?.reusedFrames)
                     .put("conversionMs",reader?.conversionNs?.div(1e6)).put("decoder",reader?.codecName)
-            } catch(error: Exception) {
-                pipeline?.finish("导入中断，已保留确认的走法")
-                state=JSONObject().put("state","error").put("message",error.message?:"录屏无法读取")
+            } catch(error: Throwable) {
+                // Saving the partial record can fail too (e.g. storage full). Never let that
+                // escape this thread and crash the process (audit L4).
+                runCatching{pipeline?.finish("导入中断，已保留确认的走法")}
+                state=JSONObject().put("state","error").put("message",(error as? Exception)?.message?:"录屏无法读取，请重试")
                     .put("gameId",pipeline?.game?.optString("id")).put("plies",pipeline?.confirmedPlies?:0)
-            } finally {reader?.close();retriever.release()}
+            } finally {
+                runCatching{reader?.close()};runCatching{retriever.release()}
+                // The preview frame is only needed while choosing the start (audit L13).
+                synchronized(this){preview?.recycle();preview=null}
+            }
         },"chesssprout-video").start()
     }
 }

@@ -44,7 +44,7 @@ final class ImageImporter {
     func confirm(_ options:[String:Any],store:GameStore,rules:ChessRules,evidence:URL) throws -> [String:Any] {
         lock.lock();defer{lock.unlock()}
         guard let fen=options["fen"] as? String,fen.split(separator:" ").first==pending?.split(separator:" ").first,let image,let region else {throw OscarError("请先识别截图中的局面")}
-        _ = try rules.position(fen)
+        if let problem = try rules.position(fen)["strictProblem"] as? String { throw OscarError(problem) }
         let id="g"+UUID().uuidString.replacingOccurrences(of:"-",with:""),now=Date().timeIntervalSince1970*1000
         let name=id+"-source.jpg"
         let box=CGRect(x:Double(region.left)*Double(image.width),y:Double(region.top)*Double(image.height),width:Double(region.width)*Double(image.width),height:Double(region.height)*Double(image.height)).integral

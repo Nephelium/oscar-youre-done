@@ -8,11 +8,17 @@ private final class SearchResult {
     let update: ([String:Any]) -> Void
     let shouldContinue: () -> Bool
     let started = Date()
-    init(whiteToMove: Bool, shouldContinue: @escaping () -> Bool, update: @escaping ([String:Any]) -> Void) {
-        self.whiteToMove = whiteToMove; self.update = update; self.shouldContinue = shouldContinue
+    /// Requested time for a bounded search; nil for infinite analysis.
+    let requested: Int?
+    init(whiteToMove: Bool, requested: Int?, shouldContinue: @escaping () -> Bool, update: @escaping ([String:Any]) -> Void) {
+        self.whiteToMove = whiteToMove; self.requested = requested; self.update = update; self.shouldContinue = shouldContinue
     }
-    func value() -> [String:Any] {
-        ["engine":"Stockfish 19","budget":Int(Date().timeIntervalSince(started) * 1000),
+    /// Same budget meaning as Android: partial and infinite results report elapsed time,
+    /// a finished bounded search reports the requested budget. The UI compares budgets
+    /// to decide whether a cached result is fresh (audit M6).
+    func value(final: Bool = false) -> [String:Any] {
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        return ["engine":"Stockfish 19","budget":final ? (requested ?? elapsed) : elapsed,
          "lines":lines.keys.sorted().prefix(3).compactMap { lines[$0] }]
     }
     func consume(_ line: String) {
@@ -67,13 +73,18 @@ final class StockfishService {
             do {
                 guard current(token) else { throw OscarError("分析已暂停") }
                 let state = try rules.position(fen, moves:moves)
+                // Stockfish runs in this process; an illegal position must never reach it (audit H2).
+                if let problem = state["problem"] as? String {
+                    throw OscarError((play ? "这个局面无法对战：" : "这个局面无法分析：") + problem)
+                }
+                let engineFEN = state["engineFen"] as? String ?? fen
                 if let terminal = EngineInfo.terminal(state) {
                     if play { throw OscarError("这一局已结束") }
                     completion(.success(terminal)); return
                 }
                 let engine = try engine()
                 guard current(token) else { throw OscarError("分析已暂停") }
-                let collected = SearchResult(whiteToMove:state["turn"] as? String == "w", shouldContinue:{
+                let collected = SearchResult(whiteToMove:state["turn"] as? String == "w", requested:infinite ? nil : budget, shouldContinue:{
                     if self.current(token) { return true }
                     oscar_engine_stop(engine); return false
                 }) { result in
@@ -81,7 +92,7 @@ final class StockfishService {
                 }
                 let context = Unmanaged.passRetained(collected)
                 defer { context.release() }
-                let returned = oscar_engine_search(engine, fen, moves.joined(separator:" "),
+                let returned = oscar_engine_search(engine, engineFEN, moves.joined(separator:" "),
                     Int32(max(100,min(budget,10000))), Int32(max(1,min(depth,40))),
                     Int32(max(0,min(skill,20))), infinite ? 1 : 0, { line, context in
                         guard let line, let context else { return }
@@ -98,7 +109,7 @@ final class StockfishService {
                     completion(.success(["move":move,"skill":skill,"engine":"Stockfish 19"]))
                 } else {
                     guard !collected.lines.isEmpty else { throw OscarError("本次未得到评分，请重新分析") }
-                    completion(.success(collected.value()))
+                    completion(.success(collected.value(final:true)))
                 }
             } catch { completion(.failure(error)) }
         }

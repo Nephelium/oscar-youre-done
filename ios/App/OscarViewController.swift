@@ -90,7 +90,8 @@ final class OscarViewController: UIViewController, WKNavigationDelegate, WKUIDel
         return result
     }
     private func status() -> [String:Any] {
-        ["platform":"ios","engine":"Stockfish 19","version":"1.3.8",
+        // Version comes from Info.plist, generated from review/version.json (audit L12).
+        ["platform":"ios","engine":"Stockfish 19","version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
          "nightMode":traitCollection.userInterfaceStyle == .dark,"themeReady":true,
          "moveFeedback":UserDefaults.standard.object(forKey:"moveFeedback") as? Bool ?? true,
          "overlay":false,"capture":["running":false],"video":["state":"idle"]]
@@ -99,11 +100,12 @@ final class OscarViewController: UIViewController, WKNavigationDelegate, WKUIDel
         switch method {
         case "status": return try json(status())
         case "listGames": return try json(store.list())
+        case "damagedGames": return try json(store.damaged)
         case "copyText":
             guard let content = args.first as? String, content.utf8.count <= 12 * 1024 * 1024 else { throw OscarError("无法复制棋谱，请重新打开导出。") }
             UIPasteboard.general.string = content
             return ""
-        case "saveGame": try store.save(object(args.first)); return ""
+        case "saveGame": try store.save(object(args.first), keepAnalysis:true); return ""
         case "deleteGame": guard let id = args.first as? String else { throw OscarError("手记编号缺失") }; try store.delete(id); return ""
         case "readLicense":
             guard let name = args.first as? String, ["stockfish","chesslib"].contains(name),
@@ -158,8 +160,11 @@ final class OscarViewController: UIViewController, WKNavigationDelegate, WKUIDel
                     self.emit(["type":"cropSuggested","requestId":request,"region":box.json])
                 }
             case "openSource":
-                guard let component = args.first as? String, ["stockfish19","stockfish16"].contains(component) else { return }
-                UIApplication.shared.open(URL(string:"https://github.com/official-stockfish/Stockfish/tree/sf_19")!)
+                // Each button opens its own source (audit L13).
+                let sources = ["stockfish19":"https://github.com/official-stockfish/Stockfish/tree/sf_19",
+                               "stockfish16":"https://f-droid.org/repo/org.petero.droidfish_100_src.tar.gz"]
+                guard let component = args.first as? String, let link = sources[component], let url = URL(string:link) else { return }
+                UIApplication.shared.open(url)
             case "openDuolingo":
                 let url = URL(string:"duolingo://")!
                 UIApplication.shared.open(url,options:[:]) { [weak self] ok in if !ok { self?.emit(["type":"nativeError","message":"请手动切回多邻国"]) } }
@@ -194,7 +199,9 @@ final class OscarViewController: UIViewController, WKNavigationDelegate, WKUIDel
         let moves = options["moves"] as? [String] ?? []
         guard moves.count <= 6000 else { throw OscarError("走法过多") }
         let budget = play ? 700 : method == "analyzeLive" ? options["budget"] as? Int ?? 700 : args[3] as? Int ?? 1500
-        engine.search(fen:fen,moves:moves,budget:budget,depth:options["depth"] as? Int ?? 24,
+        // Manual analysis is time-bound like Android; a depth-24 cap made "analyze all"
+        // treat early-finished positions as stale (audit M6). Play keeps its old limit.
+        engine.search(fen:fen,moves:moves,budget:budget,depth:options["depth"] as? Int ?? (method == "analyze" ? 40 : 24),
             skill:options["skill"] as? Int ?? 20,infinite:options["infinite"] as? Bool ?? false,play:play,
             update:{ [weak self] result in
                 if method == "analyzeLive" { self?.emit(["type":"analysisUpdate","id":request,"fen":fen,"result":result]) }
@@ -209,7 +216,7 @@ final class OscarViewController: UIViewController, WKNavigationDelegate, WKUIDel
     }
     private func export(_ args: [Any]) throws {
         guard args.count >= 2, let name = args[0] as? String, let content = args[1] as? String,
-              content.utf8.count <= 64 * 1024 * 1024 else { throw OscarError("导出内容过大或格式无效") }
+              content.utf8.count <= 32 * 1024 * 1024 else { throw OscarError("导出内容超过 32 MB 或格式无效") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         let file = directory.appendingPathComponent(URL(fileURLWithPath:name).lastPathComponent)

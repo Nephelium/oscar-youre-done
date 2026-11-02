@@ -8,7 +8,7 @@
     <img alt="Local Stockfish" src="https://img.shields.io/badge/Stockfish-on_device-66899b?style=flat-square" />
     <img alt="GPL v3" src="https://img.shields.io/badge/License-GPL_v3-b29435?style=flat-square" />
   </p>
-  <p><a href="https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.8"><b>下载 Android 安装包</b></a> · <a href="https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa"><b>下载 iPhone IPA（需自行签名）</b></a> · <a href="#开始使用">开始使用</a> · <a href="#从源码构建">从源码构建</a></p>
+  <p><a href="https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.9"><b>下载 Android 安装包</b></a> · <a href="https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa"><b>下载 iPhone IPA（需自行签名）</b></a> · <a href="#开始使用">开始使用</a> · <a href="#从源码构建">从源码构建</a></p>
 </div>
 
 ---
@@ -17,14 +17,14 @@
 
 把双方的走法留下来，交给本地 Stockfish。看局面变化、找更好的选择，再回到棋盘试自己的想法。
 
-**Android 最新版本：v1.3.8**（2026-10-27） · [更新说明](docs/oscar-release-1.3.8.md)
+**Android 最新版本：v1.3.9**（2026-11-02） · [更新说明](docs/oscar-release-1.3.9.md)
 
 | 平台 | 下载 | 运行环境 |
 | --- | --- | --- |
-| Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.8/oscar-youre-done-1.3.8.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
+| Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.9/oscar-youre-done-1.3.9.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
 | iPhone / iPad | [下载 IPA](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa) | iOS 17.0+，arm64；使用电脑与自己的 Apple 账号签名安装 |
 
-本轮更新棋谱导出：**PGN 与代数记谱（SAN）均可导出文件或复制**，移除单局完整备份按钮，保留全局备份。Android 1.3.8 APK 已构建验证；iOS 共享界面和原生剪贴板桥接同步修改，本轮未编译、打包或进行设备验证。上方 iOS 下载仍为 1.3.7 构建 2，不包含本次改动。
+本轮为稳定性与性能修复：**不合法局面不再送进引擎**，分析取消、网络文件复制、对局记录截断、备份上限与保存覆盖等问题已修复，手记越多越卡的问题明显缓解。Android 1.3.9 APK 已构建并在模拟器验证；iOS 源码同步修改，本轮未编译、打包或进行设备验证。上方 iOS 下载仍为 1.3.7 构建 2，不包含 1.3.8 与本次改动。
 
 | 能力 | Android | iOS（模拟器已验证） |
 | --- | :---: | :---: |
@@ -71,7 +71,7 @@
 
 ### Android
 
-1. 从 [v1.3.8 Release](https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.8) 下载 APK 并安装。最低 Android 8.0，支持 ARM64 与 x86_64。
+1. 从 [v1.3.9 Release](https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.9) 下载 APK 并安装。最低 Android 8.0，支持 ARM64 与 x86_64。
 2. 点 **记录一局**，选棋盘底部颜色，授权本次屏幕采集。整个屏幕与仅共享多邻国都支持，随后点 **回到多邻国**。
 3. 自动定位棋盘后，确认走子会短暂提示，设置中可关闭。返回 App 可查看最近采集画面、调整识别范围。下完从通知栏、悬浮按钮或 App 内结束记录。
 4. 打开手记，点 **分析整盘**。点推荐变化或直接在棋盘走子，开始自己的推演。
@@ -174,6 +174,8 @@
 [1.3.5 完整验证报告](docs/oscar-verification-1.3.5.md)记录了采用与未采用的实验、测试环境和结果。
 
 ## 验证记录
+
+v1.3.9 按完整代码审查修复局面合法性、引擎取消竞态、网络文件原子复制、对局回退截断、备份上限、保存合并与列表性能，[修复记录](docs/plans/2026-11-02-oscar-audit-fixes.md)列出逐项改动与验证，[维护提示](docs/oscar-maintenance-notes.md)记录不能破坏的约定。
 
 v1.3.7 的 [代码审查](docs/oscar-audit-1.3.7.md)覆盖补录游标、备份关系、正在导入的记录保护、分析缓存、异常可选字段与更新检查。[iOS 验收](docs/oscar-ios-simulator-verification.md)覆盖真实 Stockfish、WebKit 存储、截图确认、系统相册触摸、日夜与横竖屏。模拟器结果与手机实际表现分别记录。
 

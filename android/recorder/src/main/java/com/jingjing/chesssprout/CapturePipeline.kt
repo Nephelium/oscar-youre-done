@@ -39,7 +39,10 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
         private set
     var feedback=""
         private set
+    /** Checkmate, stalemate and dead positions end a game; repetition and the 50-move rule only allow a claim (audit M10). */
+    private fun forcedEnd()=tracker.board.isMated || tracker.board.isStaleMate || tracker.board.isInsufficientMaterial
     init {
+        tracker.allowRollback=positionMode
         themeStore.load()?.let { recognizer.loadProfile(it) }
         if(positionMode)message="切回练习题，保持当前局面，识别后回本应用确认"
         options.optJSONObject("region")?.let { recognizer.region = rect(it) }
@@ -59,7 +62,9 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
             val fen=options.getString("confirmFen");val pending=pendingFen?:return
             require(fen.substringBefore(' ')==pending.substringBefore(' '))
             val fields=fen.split(' ');require(fields.size==6 && fields[1] in listOf("w","b") && fields[2].matches(Regex("-|K?Q?k?q?")) && fields[3].matches(Regex("-|[a-h][36]")))
+            PositionRules.strictProblem(fen)?.let{throw IllegalArgumentException(it)}
             val confirmed=CaptureTracker(fen);require(confirmed.board.fen.substringBefore(' ')==pending.substringBefore(' '))
+            confirmed.allowRollback=positionMode
             tracker=confirmed;game.put("initialFen",confirmed.board.fen).put("updatedAt",System.currentTimeMillis())
             game.getJSONObject("capture").put("state","recording")
             positionConfirmed=true;pendingFen=null;previous="";stable=0
@@ -83,8 +88,7 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
         frames++
         // A legally recorded game is complete. Result banners and disappearing
         // pieces must not become new gaps. Exercises can still undo and retry.
-        if (!positionMode && game.getJSONObject("capture").optString("state")=="recording" &&
-            (tracker.board.isMated || tracker.board.isDraw)) {
+        if (!positionMode && game.getJSONObject("capture").optString("state")=="recording" && forcedEnd()) {
             message="对局已结束，已记录 $confirmedPlies 步"
             return
         }
@@ -176,8 +180,11 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
                 for(i in 0 until issues.length()) if(issues.getJSONObject(i).optInt("at")==tracker.moves.size-change.moves.size) issues.getJSONObject(i).put("resolved",true)
                 game.getJSONObject("capture").put("frames",frames).put("state","recording")
                 if(tracker.board.isMated) game.put("result",if(tracker.board.sideToMove.toString()=="WHITE") "0-1" else "1-0")
-                else if(tracker.board.isStaleMate || tracker.board.isDraw) game.put("result","1/2-1/2")
-                message="已记录 $confirmedPlies 步";lastIssue="";store.save(game)
+                else if(tracker.board.isStaleMate || tracker.board.isInsufficientMaterial) game.put("result","1/2-1/2")
+                else game.put("result","*")
+                message="已记录 $confirmedPlies 步"
+                if(!positionMode && !forcedEnd() && tracker.board.isDraw)message+=" · 可判和局面，对局若继续会接着记录"
+                lastIssue="";store.save(game)
             }
             "unmatched","ambiguous" -> {
                 unmatchedFrames++
@@ -235,12 +242,12 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
             .put("capture",JSONObject().put("state","recording").put("mode",capture.optString("mode"))
                 .put("rootId",rootId).put("rootTitle",rootTitle).put("previousId",prior.getString("id"))
                 .put("previousPlies",total).put("segment",number).put("rightsEstimated",true))
-        tracker=resumed.tracker;lastIssue="";unmatchedFrames=0
+        tracker=resumed.tracker;tracker.allowRollback=positionMode;lastIssue="";unmatchedFrames=0
     }
     fun finish(reason: String="已保存，可以复盘") {
         if(game.getJSONObject("capture").optString("state")=="stopped")return
         if(!recognizer.calibrated || !positionConfirmed || game.getJSONObject("capture").optString("state")!="recording") game.getJSONArray("issues").put(JSONObject().put("kind","unconfirmed-start").put("at",0).put("message","尚未确认起始棋盘，请重新记录或导入棋谱").put("resolved",false))
-        else if(badFrames>16 && !tracker.board.isMated && !tracker.board.isDraw) game.getJSONArray("issues").put(JSONObject().put("kind","unconfirmed-tail").put("at",tracker.moves.size).put("message","结束前的画面未能确认，请核对最后几步是否完整").put("resolved",false))
+        else if(badFrames>16 && !forcedEnd()) game.getJSONArray("issues").put(JSONObject().put("kind","unconfirmed-tail").put("at",tracker.moves.size).put("message","结束前的画面未能确认，请核对最后几步是否完整").put("resolved",false))
         game.getJSONObject("capture").put("state","stopped").put("frames",frames).put("message",reason)
         game.put("updatedAt",System.currentTimeMillis()); store.save(game);message=reason
     }

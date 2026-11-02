@@ -2,6 +2,9 @@ import org.gradle.api.tasks.Sync
 
 plugins { id("com.android.application") }
 
+// One version source for Android, iOS and the shared UI (audit L12).
+val appVersion = groovy.json.JsonSlurper().parse(rootProject.projectDir.parentFile.resolve("review/version.json")) as Map<*, *>
+
 android {
     namespace = "com.jingjing.chesssprout"
     compileSdk = 36
@@ -9,8 +12,8 @@ android {
         applicationId = "com.jingjing.chesssprout"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.3.8"
+        versionCode = (appVersion["versionCode"] as Number).toInt()
+        versionName = appVersion["versionName"] as String
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -35,6 +38,8 @@ tasks.matching {it.name!="syncIconResources" && (it.name.contains("Resources") |
 val syncReviewAssets by tasks.registering(Sync::class) {
     from(projectRoot) {
         include("review/**", "src/controlMap.js", "vendor/chess.min.js", "vendor/chess.js-LICENSE.txt", "vendor/pieces/**")
+        // Artwork source sheets and prompts are not used at runtime (audit L10).
+        exclude("review/assets/pieces/sheet-*.png", "review/assets/pieces/board-sheet-*.png", "review/assets/pieces/*prompts.json", "review/**/*.md")
     }
     from(projectRoot.resolve("vendor/stockfish")) {
         include("Copying.txt", "README-upstream.md")
