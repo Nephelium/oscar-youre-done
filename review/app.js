@@ -42,7 +42,7 @@
   const allStored = () => records.concat(legacyDemos);
   let records = [], route = 'home', current = null, ply = 0, branch = [], branchAt = 0, branchActive = false, correcting = false;
   let correctionIssueIndex=null;
-  let soloPractice=false;
+  let soloPractice=false,battleTrial=null;
   let branchPly=0,branchId=null,autoTimer=null,playTimer=null,playing=false,autoAnalyzing=false,videoDialog=false,autoEpoch=0,analysisJob=null,animationRenderTimer=null;
   let selected = null, flip = false, tab = 'analysis', busy = false, progress = 0, analysisToken = 0, toastTimer, capture = {running:false}, video = {state:'idle'};
   let cropMode = 'capture', crop = null, cropStart = null, cropRequest = 0;
@@ -186,7 +186,7 @@
     if(!host) localStorage.setItem('sprout.games.v1',JSON.stringify(allStored()));
   }
   function persistView() {
-    localStorage.setItem('sprout.view.v1',JSON.stringify(isDemo(current)&&route==='review'?{route:'home'}:{route,id:current?.id,soloPractice,ply,branch,branchAt,branchPly,branchId,branchActive,correcting,correctionIssueIndex,flip,tab}));
+    localStorage.setItem('sprout.view.v1',JSON.stringify(isDemo(current)&&route==='review'?{route:'home'}:{route,id:current?.id,trial:battleTrial?{at:battleTrial.at,base:battleTrial.base,moves:battleTrial.moves}:null,soloPractice,ply,branch,branchAt,branchPly,branchId,branchActive,correcting,correctionIssueIndex,flip,tab}));
   }
   function modal(title, content, actions = '') {
     if(playing){stopPlayback();render();}
@@ -269,7 +269,7 @@
     const onlyKing=g.board().flat().filter(p=>p?.color===winner).every(p=>p.type==='k');
     record.result=onlyKing||g.insufficient_material()?'1/2-1/2':side==='w'?'0-1':'1-0';
     battle.ended=true;battle.endReason=(side==='w'?'白方':'黑方')+'超时 · '+(record.result==='1/2-1/2'?'和棋':winner==='w'?'白方获胜':'黑方获胜');
-    BattleClock.pause(battle.clock,performance.now());battleToken++;battleThinking=false;pauseAnalysis();save(record);storeBattle();render();
+    clearBattleTrial();BattleClock.pause(battle.clock,performance.now());battleToken++;battleThinking=false;pauseAnalysis();save(record);storeBattle();render();
   }
   function tickBattle(){
     if(route!=='play'||!battle?.clock||battle.ended||!battle.clock.active)return;
@@ -296,9 +296,47 @@
     if(!r)return `${header()}<main class="page play-setup"><div class="page-heading"><div><h1>和 Stockfish 下盘棋</h1><p>选一个适合自己的等级，下完直接复盘。</p></div></div><section class="setting-card"><h2>这次挑战哪个等级？</h2><div class="level-options">${levels.map(([n,t],i)=>`<label><input type="radio" name="play-level" value="${n}" ${i===1?'checked':''}><span><b>${t}</b><small>等级 ${i+1}</small></span></label>`).join('')}</div><label class="field">你执哪一方？</label><div class="side-options"><label class="side-option"><input type="radio" name="play-side" value="w" checked><img src="${pieceUrl('w','k')}" alt="">白方先行</label><label class="side-option"><input type="radio" name="play-side" value="b"><img src="${pieceUrl('b','k')}" alt="">黑方后行</label></div><label class="field" for="play-time">每方用时</label><select id="play-time" class="full">${BattleClock.presets.map(p=>`<option value="${p.id}" ${p.id==='10'?'selected':''}>${p.name}</option>`).join('')}</select>${button('开始对战','startBattle','primary full')}<p class="notice">六档使用 Stockfish 的棋力等级，不换算为 Elo。每一步自动保存。离开对战或进入后台会暂停计时。</p></section></main>${nav()}`;
     current=r;ply=r.moves.length;branchActive=false;selected=viewGame().turn()===battle.side?selected:null;
     const g=viewGame(),ended=battle.ended||g.game_over(),turn=g.turn()===battle.side;
-    return `${header()}<main class="page battle-page"><div class="page-heading"><div><h1>Stockfish · ${levels.find(x=>x[0]===battle.skill)[1]}</h1><p>你执${battle.side==='w'?'白':'黑'} · ${r.moves.length} 步 · 自动保存</p></div>${button('复盘','battleReview','small')}</div><div class="battle-grid"><section class="battle-board"><div class="board-toolbar"><span class="turn-chip">${ended?'对局已结束':battleThinking?'Stockfish 正在思考…':turn?'轮到你走':battleError?'应手待重试':'轮到 Stockfish'}</span><button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转</button></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></section><section class="battle-panel">${battleClocks()}<div class="battle-status" role="status">${ended?esc(battle.endReason||(r.result==='*'?'已收好棋谱，可以开始复盘':r.result==='1/2-1/2'?'和棋':r.result==='1-0'?'白方获胜':'黑方获胜')):!battle.clock.active?'已暂停 · 点继续对战恢复计时':battleError?esc(battleError):turn?'点选或拖动棋子，走出你的下一手。':'引擎正在准备应手。'}</div><div class="battle-moves">${S.timeline(r).slice(-8).filter(x=>x.san).map(x=>`<span>${x.moveNumber}${x.color==='w'?'.':'…'} ${esc(x.san)}</span>`).join('')}</div><div class="row battle-actions">${ended?button('再来一盘','newBattle','primary')+button('分析这盘棋','battleReview','soft'):(battle.clock.active?button('暂停','suspendBattle','soft'):button(battleError?'重试并继续':'继续对战','resumeBattle','primary'))+button('认输','resignBattle','danger')+(settings.allowUndo?button('悔棋','undoBattle','soft',undoTarget()<0?'disabled':''):'')}</div></section></div></main>${nav()}`;
+    return `${header()}<main class="page battle-page"><div class="page-heading"><div><h1>Stockfish · ${levels.find(x=>x[0]===battle.skill)[1]}</h1><p>你执${battle.side==='w'?'白':'黑'} · ${r.moves.length} 步 · 自动保存</p></div>${button('复盘','battleReview','small')}</div><div class="battle-grid"><section class="battle-board"><div class="board-toolbar"><span class="turn-chip">${ended?'对局已结束':battleThinking?'Stockfish 正在思考…':turn?'轮到你走':battleError?'应手待重试':'轮到 Stockfish'}</span><button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转</button></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></section><section class="battle-panel">${battleClocks()}<div class="battle-status" role="status">${ended?esc(battle.endReason||(r.result==='*'?'已收好棋谱，可以开始复盘':r.result==='1/2-1/2'?'和棋':r.result==='1-0'?'白方获胜':'黑方获胜')):!battle.clock.active?'已暂停 · 点继续对战恢复计时':battleError?esc(battleError):turn?'点选或拖动棋子，走出你的下一手。':'引擎正在准备应手。'}</div><div class="battle-moves">${S.timeline(r).slice(-8).filter(x=>x.san).map(x=>`<span>${x.moveNumber}${x.color==='w'?'.':'…'} ${esc(x.san)}</span>`).join('')}</div><div class="row battle-actions">${ended?button('再来一盘','newBattle','primary')+button('分析这盘棋','battleReview','soft'):button('推演','startBattleTrial','soft')+(battle.clock.active?button('暂停','suspendBattle','soft'):button(battleError?'重试并继续':'继续对战','resumeBattle','primary'))+button('认输','resignBattle','danger')+(settings.allowUndo?button('悔棋','undoBattle','soft',undoTarget()<0?'disabled':''):'')}</div></section></div></main>${nav()}`;
   }
   function pauseBattle(){if(battle?.clock){const expired=BattleClock.pause(battle.clock,performance.now());storeBattle();if(expired&&!battle.ended)finishOnTime(expired);}battleToken++;battleThinking=false;pauseAnalysis();}
+  function startBattleTrial() {
+    if(route!=='play'||!battle||battle.ended||battleTrial)return;
+    const game=S.position(current);
+    battleTrial={game,at:current.moves.length,base:game.fen(),moves:[]};
+    selected=null;skipMotion=true;render();
+  }
+  function clearBattleTrial() {
+    if(!battleTrial)return;
+    if(drag){ghost?.remove();ghost=null;drag.element.style.opacity='';drag=null;}
+    battleTrial=null;selected=null;
+    if($('#modal').open&&$('#modal [data-promote]'))closeModal();
+  }
+  function exitBattleTrial() {
+    clearBattleTrial();skipMotion=true;render();
+  }
+  function trialPage() {
+    const {game,moves}=battleTrial,result=S.terminalResult(game);
+    const turn=result==='1-0'?'白方胜':result==='0-1'?'黑方胜':result?'和棋':game.turn()==='w'?'白方走':'黑方走';
+    return `<main class="review-page"><header class="review-header"><button class="icon-button" data-act="exitBattleTrial" aria-label="返回对战">${icon('back')}</button><div class="review-title grow"><h1>对战推演</h1><p>${battle.clock.active?'实战继续计时':'实战已暂停'}</p></div>${button('返回实战','exitBattleTrial','small')}</header>
+      <div class="battle-grid"><section class="battle-board"><div class="board-toolbar"><span class="turn-chip">推演 · ${turn}</span></div><div class="chessboard" id="chessboard" role="group" aria-label="对战推演棋盘"></div></section>
+      <section class="battle-panel"><h2>实战时钟</h2>${battleClocks()}<div class="solo-tools">${button('悔一步','trialUndo','soft',moves.length?'':'disabled')}${button('回到推演起点','trialReset','soft',moves.length?'':'disabled')}</div></section></div></main>`;
+  }
+  function rewindTrial(reset) {
+    if(!battleTrial)return;
+    do {
+      if(!battleTrial.moves.length)break;
+      battleTrial.game.undo();battleTrial.moves.pop();
+    }while(reset);
+    selected=null;render();
+  }
+  function restoreTrial(saved) {
+    const t=saved.trial,r=records.find(record=>record.id===saved.id);
+    if(!r||r.id!==battle?.id||battle.ended||!t||!Number.isInteger(t.at)||t.at<0||t.at>r.moves.length||!Array.isArray(t.moves)||t.moves.length>6000)return;
+    const game=S.position(r,t.at);
+    if(game.fen()!==t.base||!t.moves.every(m=>!!S.move(game,m)))return;
+    battleTrial={game,at:t.at,base:t.base,moves:t.moves};
+    current=r;route='play';ply=r.moves.length;flip=!!saved.flip;
+  }
   async function requestBattleMove(){
     if(!host||!battle||battle.ended||!battle.clock.active||route!=='play'||battleThinking||viewGame().turn()===battle.side||viewGame().game_over())return;
     if(capture.running||video.state==='processing'){battleError='先结束记录或等待导入完成，再继续对战。';render();return;}
@@ -311,11 +349,11 @@
     }catch(error){if(token===battleToken){battleError=error.message;BattleClock.pause(battle.clock,performance.now());storeBattle();}}
     finally{if(token===battleToken){battleThinking=false;render();}}
   }
-  function commitBattleMove(input){const g=viewGame(),side=g.turn(),m=S.move(g,input);if(!m)throw Error('引擎走法无效，请重试。');const expired=BattleClock.move(battle.clock,side,g.turn(),performance.now());if(expired){finishOnTime(expired);return;}current.moves.push(S.uci(m));ply=current.moves.length;selected=null;
+  function commitBattleMove(input){const g=viewGame(),side=g.turn(),m=S.move(g,input);if(!m)throw Error('引擎走法无效，请重试。');const expired=BattleClock.move(battle.clock,side,g.turn(),performance.now());if(expired){finishOnTime(expired);return;}current.moves.push(S.uci(m));ply=current.moves.length;if(!battleTrial)selected=null;
     if(g.in_checkmate()){current.result=g.turn()==='w'?'0-1':'1-0';battle.ended=true;}else if(g.in_draw()){current.result='1/2-1/2';battle.ended=true;}
-    if(battle.ended)BattleClock.pause(battle.clock,performance.now());save();storeBattle();render();
+    if(battle.ended){clearBattleTrial();BattleClock.pause(battle.clock,performance.now());}save();storeBattle();render();
   }
-  function enterPlay(){soloPractice=false;pauseBattle();route='play';refresh();const r=battle&&records.find(r=>r.id===battle.id);if(r){current=r;ply=r.moves.length;branchActive=false;flip=battle.side==='b';if(!battle.ended)BattleClock.start(battle.clock,viewGame().turn(),performance.now());}selected=null;window.scrollTo(0,0);render();if(r)requestBattleMove();}
+  function enterPlay(){clearBattleTrial();soloPractice=false;pauseBattle();route='play';refresh();const r=battle&&records.find(r=>r.id===battle.id);if(r){current=r;ply=r.moves.length;branchActive=false;flip=battle.side==='b';if(!battle.ended)BattleClock.start(battle.clock,viewGame().turn(),performance.now());}selected=null;window.scrollTo(0,0);render();if(r)requestBattleMove();}
   let rendering=false,frameGame=null,frameGameKey='';
   function viewGame() {
     if(playbackRows)return new Chess(playbackRows[activePly()].fen);
@@ -456,7 +494,7 @@
     if(drag)return;
     if(playing)return;
     const activeBoard=$('#chessboard');
-    if((route==='play'||route==='review')&&current&&activeBoard?.dataset.record===current.id&&activeBoard.dataset.flip===String(flip)&&BoardMotion.isPlaying(activeBoard)&&activeBoard.dataset.fen===viewGame().fen()){clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;}
+    if(!battleTrial&&(route==='play'||route==='review')&&current&&activeBoard?.dataset.record===current.id&&activeBoard.dataset.flip===String(flip)&&BoardMotion.isPlaying(activeBoard)&&activeBoard.dataset.fen===viewGame().fen()){clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;}
     const analysisScroll=$('.analysis-section')?.scrollTop||0,battleScroll=$('.battle-panel')?.scrollTop||0;
     const scroll=window.scrollY,previous=BoardMotion.snapshot($('#chessboard'));
     const retainedCurve=(curveDrag||rangePointer!==null||document.activeElement?.id==='curve-scrub')?$('.curve-interaction'):null;
@@ -465,9 +503,9 @@
   }
   function renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve) {
     const focusedCell=$('#chessboard [data-square]:focus');
-    const focusSquare=focusedCell?.closest('#chessboard')?.dataset.record===current?.id ? focusedCell?.dataset.square : null;
+    const focusSquare=focusedCell?.closest('#chessboard')?.dataset.record===(battleTrial?'trial-'+current.id:current?.id) ? focusedCell?.dataset.square : null;
     applyAppearance();
-    const html=route==='review'&&current?(soloPractice?practicePage():reviewPage()):route==='games'?gamesPage():route==='play'?playPage():route==='growth'?growthPage():route==='settings'?settingsPage():home();
+    const html=route==='review'&&current?(soloPractice?practicePage():reviewPage()):route==='games'?gamesPage():route==='play'?(battleTrial?trialPage():playPage()):route==='growth'?growthPage():route==='settings'?settingsPage():home();
     if(retainedCurve&&route==='review'){
       // Never detach a captured/focused control during scrubbing. Detached range inputs
       // lose their native drag session on Android even if immediately reattached.
@@ -505,23 +543,23 @@
   }
   function renderBoard(focusSquare=$('#chessboard [data-square]:focus')?.dataset.square) {
     const element=$('#chessboard');if(!element)return;
-    const g=viewGame(),legal=selected&&!soloPractice?g.moves({square:selected,verbose:true}).filter(m=>m.captured!=='k').map(m=>m.to):[];
-    const last=branchActive?branch[branchPly-1]:current.moves[ply-1];
+    const g=battleTrial?.game||viewGame(),legal=selected&&!soloPractice&&!battleTrial?g.moves({square:selected,verbose:true}).filter(m=>m.captured!=='k').map(m=>m.to):[];
+    const last=battleTrial?battleTrial.moves.at(-1):branchActive?branch[branchPly-1]:current.moves[ply-1];
     const review=route!=='review'||soloPractice?null:activeRows()[activePly()]?.review;
     const badge=review&&last?`<span class="piece-review ${review.tone}" role="img" aria-label="${esc(review.label)}：${S.moveSymbol(review)}">${markContent(review)}</span>`:'';
-    const controls=!soloPractice&&settings.controls?ControlMap.compute(g):null;
+    const controls=!battleTrial&&!soloPractice&&settings.controls?ControlMap.compute(g):null;
     const squares=[];for(let row=0;row<8;row++)for(let col=0;col<8;col++) {
       const file=flip?7-col:col,rank=flip?row+1:8-row,square='abcdefgh'[file]+rank,p=g.get(square),c=controls?.[square],ratio=c?(c.w/(c.w+c.b)*100):0;
       squares.push(`<button class="square ${(row+col)%2?'dark':''} ${selected===square?'selected':''} ${legal.includes(square)?'legal':''} ${last&&(last.slice(0,2)===square||last.slice(2,4)===square)?'last':''}" data-square="${square}" aria-label="${square}${p?' '+(p.color==='w'?'白':'黑')+pieceNames[p.type]:' 空格'}">${c&&(c.w+c.b)?`<span class="control-fill" style="background:linear-gradient(90deg,#d99d40a8 ${ratio}%,#408bb6a8 ${ratio}%)"></span>`:''}${p?`<img data-piece="${p.color+p.type}" src="${pieceUrl(p.color,p.type)}" alt="" draggable="false">`:''}${p&&last?.slice(2,4)===square?badge:''}${col===0?`<span class="coord rank">${rank}</span>`:''}${row===7?`<span class="coord file">${'abcdefgh'[file]}</span>`:''}</button>`);
     }
     const candidate=current.analysis[g.fen()]?.lines?.[0]?.pv?.[0];
     if(route==='review'&&!soloPractice&&candidate&&!selected){const coord=s=>{const f='abcdefgh'.indexOf(s[0]),r=8-Number(s[1]);return [((flip?7-f:f)+.5)*100,((flip?7-r:r)+.5)*100];},a=coord(candidate.slice(0,2)),b=coord(candidate.slice(2,4)),length=Math.hypot(b[0]-a[0],b[1]-a[1]),angle=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;squares.push(`<svg class="arrows" viewBox="0 0 800 800" aria-hidden="true"><path d="M0,-6.5 H${length-31} V-20 L${length},0 L${length-31},20 V6.5 H0 A6.5,6.5 0 0 1 0,-6.5 Z" transform="translate(${a[0]} ${a[1]}) rotate(${angle})" fill="#d89b36" opacity=".85"/></svg>`);}
-    element.dataset.fen=g.fen();element.dataset.record=current.id;element.dataset.flip=String(flip);
+    element.dataset.fen=g.fen();element.dataset.record=battleTrial?'trial-'+current.id:current.id;element.dataset.flip=String(flip);
     element.innerHTML=squares.join('');
     if(focusSquare)element.querySelector(`[data-square="${focusSquare}"]`)?.focus({preventScroll:true});
   }
   function openRecord(id,mode) {
-    pauseBattle();stopPlayback();clearTimeout(autoTimer);current=isDemo({id})?demoRecord:allStored().find(r=>r.id===id);if(!current)return;closeModal();
+    clearBattleTrial();pauseBattle();stopPlayback();clearTimeout(autoTimer);current=isDemo({id})?demoRecord:allStored().find(r=>r.id===id);if(!current)return;closeModal();
     soloPractice=current.source==='自定义摆局'&&mode!=='analysis';
     notebook=current.notebook;localStorage.setItem('sprout.notebook',notebook);
     curveBranches.clear();branchPickerOpen=false;curveTrackId=null;
@@ -530,6 +568,11 @@
   function leave() {if(soloPractice)savePracticeLine();soloPractice=false;stopPlayback();clearTimeout(autoTimer);pauseAnalysis();flushSaves();route=current?.source==='演示棋谱'?'home':'games';selected=null;refresh();window.scrollTo(0,0);render();}
   function goTo(n) {stopPlayback();pauseForNavigation();branchActive=false;correcting=false;selected=null;ply=Math.max(0,Math.min(current.moves.length,n));render();}
   function applyMove(input) {
+    if(battleTrial) {
+      const m=S.move(battleTrial.game,input);
+      if(m){battleTrial.moves.push(S.uci(m));selected=null;render();}
+      return;
+    }
     if(route==='play'){if(!battle||battle.ended||!battle.clock.active||battleThinking||viewGame().turn()!==battle.side)return;commitBattleMove(input);requestBattleMove();return;}
     requireEditable();
     const g=viewGame(),m=S.move(g,input);if(!m){toast('这一步不符合当前局面的规则。');return;}
@@ -545,8 +588,9 @@
   function squareClick(square) {
     if(playing){stopPlayback();render();}
     if(soloPractice&&route==='review'&&reviewResult(viewGame()))return;
-    if(route==='play'&&(!battle||battle.ended||!battle.clock.active||battleThinking||viewGame().turn()!==battle.side))return;
-    const g=viewGame(),p=g.get(square);
+    if(battleTrial&&S.terminalResult(battleTrial.game))return;
+    if(route==='play'&&!battleTrial&&(!battle||battle.ended||!battle.clock.active||battleThinking||viewGame().turn()!==battle.side))return;
+    const g=battleTrial?.game||viewGame(),p=g.get(square);
     if(selected) {
       const choices=g.moves({square:selected,verbose:true}).filter(m=>m.to===square&&m.captured!=='k');
       if(choices.length) {
@@ -778,6 +822,7 @@
     openRecord(demoRecord.id);toast('已附整盘深度分析，试试下一步查看走法评价。');
   }
   const actions={
+    startBattleTrial,exitBattleTrial,trialUndo:()=>rewindTrial(false),trialReset:()=>rewindTrial(true),
     editPosition,soloReset:restartPractice,soloUndo:undoPracticeMove,
     soloAnalyze:()=>{savePracticeLine();soloPractice=false;selected=null;render();if(host)analyze(false);},
     orderCards:orderDialog,
@@ -1114,8 +1159,8 @@
   document.addEventListener('pointerdown',event=>{
     const element=event.target.closest('[data-square]');if(!element||event.button!==0||!['review','play'].includes(route))return;
     if(playing)stopPlayback();
-    if(route==='play'&&(!battle||battle.ended||!battle.clock.active||battleThinking||viewGame().turn()!==battle.side))return;
-    const p=viewGame().get(element.dataset.square);if(!p||p.color!==viewGame().turn())return;
+    if(route==='play'&&!battleTrial&&(!battle||battle.ended||!battle.clock.active||battleThinking||viewGame().turn()!==battle.side))return;
+    const game=battleTrial?.game||viewGame(),p=game.get(element.dataset.square);if(!p||p.color!==game.turn())return;
     drag={square:element.dataset.square,x:event.clientX,y:event.clientY,moved:false,element,piece:p};
     element.setPointerCapture(event.pointerId);
   });
@@ -1183,10 +1228,10 @@
       if(event.type==='imageError'||event.type==='videoError'){toast(event.message);if(!$('#modal').open)showCrop(event.type==='videoError'?'video':'image');$('#modal-error').textContent=event.message;}
     },
     pause(){stopPlayback();clearTimeout(autoTimer);pauseBattle();flushSaves();persistView();appPaused=true;},resume(){appPaused=false;poll();refresh();if(route==='review'&&current&&!busy){const fresh=allStored().find(r=>r.id===current.id);if(fresh){current=fresh;ply=Math.min(ply,current.moves.length);}}render();if(route==='play')requestBattleMove();else if(route==='review'&&branchActive)autoBranchAnalysis();},
-    back(){if($('#modal').open){closeModal();return true;}if(route==='review'){leave();return true;}if(route!=='home'){pauseBattle();route='home';render();return true;}return false;},
+    back(){if($('#modal').open){closeModal();return true;}if(battleTrial){exitBattleTrial();return true;}if(route==='review'){leave();return true;}if(route!=='home'){pauseBattle();route='home';render();return true;}return false;},
     get state(){return {playing,route,current,battle,battleThinking,analysisJob,library,ply,branch,branchPly,branchAt,branchActive,correcting,busy,settings,flip,demo:isDemo(current)};}
   };
   refresh();
-  try {const saved=JSON.parse(localStorage.getItem('sprout.view.v1')||'{}');if(saved.route==='review'&&allStored().some(r=>r.id===saved.id)){current=allStored().find(r=>r.id===saved.id);route='review';soloPractice=saved.soloPractice===true&&current.source==='自定义摆局';ply=Math.min(saved.ply||0,current.moves.length);branchAt=saved.branchAt||0;branch=saved.branch||[];branchId=saved.branchId||null;branchPly=Number.isInteger(saved.branchPly)?Math.min(branch.length,saved.branchPly):branch.length;branchActive=!!saved.branchActive;correcting=!!saved.correcting;correctionIssueIndex=Number.isInteger(saved.correctionIssueIndex)?saved.correctionIssueIndex:null;if(correcting&&correctionIssueIndex===null){const candidates=current.issues.map((issue,index)=>({issue,index})).filter(x=>!x.issue.resolved&&S.issueAnchor(current,x.issue)===branchAt);if(candidates.length===1)correctionIssueIndex=candidates[0].index;}flip=!!saved.flip;tab=saved.tab||'analysis';viewGame();if(branchActive&&branchPly===0&&!correcting){storeBranch();ply=branchAt;branchActive=false;branch=[];branchId=null;}}}catch(_){route='home';branchActive=false;}
+  try {const saved=JSON.parse(localStorage.getItem('sprout.view.v1')||'{}');if(saved.route==='play'&&saved.trial)restoreTrial(saved);else if(saved.route==='review'&&allStored().some(r=>r.id===saved.id)){current=allStored().find(r=>r.id===saved.id);route='review';soloPractice=saved.soloPractice===true&&current.source==='自定义摆局';ply=Math.min(saved.ply||0,current.moves.length);branchAt=saved.branchAt||0;branch=saved.branch||[];branchId=saved.branchId||null;branchPly=Number.isInteger(saved.branchPly)?Math.min(branch.length,saved.branchPly):branch.length;branchActive=!!saved.branchActive;correcting=!!saved.correcting;correctionIssueIndex=Number.isInteger(saved.correctionIssueIndex)?saved.correctionIssueIndex:null;if(correcting&&correctionIssueIndex===null){const candidates=current.issues.map((issue,index)=>({issue,index})).filter(x=>!x.issue.resolved&&S.issueAnchor(current,x.issue)===branchAt);if(candidates.length===1)correctionIssueIndex=candidates[0].index;}flip=!!saved.flip;tab=saved.tab||'analysis';viewGame();if(branchActive&&branchPly===0&&!correcting){storeBranch();ply=branchAt;branchActive=false;branch=[];branchId=null;}}}catch(_){route='home';branchActive=false;}
   render();poll();setTimeout(()=>checkUpdates(),1200);setInterval(poll,1500);setInterval(tickBattle,100);
 })();
