@@ -64,9 +64,9 @@ public final class ChessRules {
         for (var m of (moves || [])) if (!Sprout.move(g, m)) throw Error('棋谱含无法重放的走法');
         return g;
       }
-      function describe(g) { return {fen:g.fen(), turn:g.turn(), check:g.in_check(),
-        mate:g.in_checkmate(), draw:g.in_draw(), terminal:g.game_over(),
-        result:Sprout.terminalResult(g) || '*', legal:g.moves({verbose:true}).map(Sprout.uci)}; }
+      function describe(g) { var result=Sprout.terminalResult(g); return {fen:g.fen(), turn:g.turn(), check:g.in_check(),
+        mate:g.in_checkmate(), draw:result==='1/2-1/2', terminal:!!result,
+        result:result || '*', legal:g.moves({verbose:true}).map(Sprout.uci)}; }
       function expand(p) {return p.replace(/[1-8]/g,n=>'.'.repeat(Number(n))).replace(/\\//g,'');}
       function matches(g,target) {
         var expected=expand(g.fen().split(' ')[0]);

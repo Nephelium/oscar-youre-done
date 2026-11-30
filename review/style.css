@@ -243,3 +243,28 @@ input[type=number],input[type=datetime-local]{width:100%;min-width:0;border:1.5p
 /* iOS zooms focused form fields below 16px and can retain that zoom on close. */
 .export-options{display:grid;gap:12px}.export-option{border:1px solid var(--line);border-radius:16px;padding:16px;min-width:0}.export-option h3{font-size:15px}.export-option p{font-size:12px;color:var(--muted);line-height:1.7;margin:7px 0 13px}.export-actions{display:flex;gap:10px}.export-actions .button{flex:1;min-width:0;min-height:44px;font-size:13px;padding:10px}.export-options .notice{margin-bottom:12px}
 html[data-platform=ios] :is(input:not([type=range]):not([type=checkbox]):not([type=radio]),textarea,select){font-size:16px}
+.chessboard .square .coord {
+  font-size:clamp(10px,2.9vw,12px);
+  line-height:1;
+  padding:0 1px;
+  border-radius:2px;
+  color:#293640;
+  background:#faf9f2;
+}
+[data-appearance=dark] .chessboard .square .coord {
+  color:#f2f3eb;
+  background:#27343d;
+}
+.chessboard .square:focus-visible {
+  outline:2px solid #0b578c;
+  outline-offset:-3px;
+  z-index:3;
+}
+[data-appearance=dark] .chessboard .square:focus-visible {outline-color:#ffdb79}
+.review-tabs .order-cards {margin-inline-start:auto;min-width:44px;min-height:44px}
+#review-card-order {margin:0;padding:0;list-style:none}
+#review-card-order li {display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--line)}
+#review-card-order li span {flex:1;font-weight:650}
+#review-card-order button {min-width:48px;min-height:44px;border-radius:8px;color:var(--green-dark);background:var(--paper)}
+#review-card-order button:disabled {opacity:.36}
+.order-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

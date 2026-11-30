@@ -39,10 +39,17 @@ async function main(){
   await act('prev');assert.equal(await page.evaluate(()=>App.state.branch.length),2);assert.equal(await page.evaluate(()=>App.state.branchPly),1);
   await act('next');assert.equal(await page.evaluate(()=>App.state.branchPly),2);
   assert.equal(await page.evaluate(()=>App.state.current.branches.length),0);await act('saveBranch');await act('mainline');assert.equal(await page.evaluate(()=>App.state.branch.length),2);await act('resumeBranch');
-  await act('first');assert.equal(await page.evaluate(()=>App.state.branchActive),false);assert.equal(await page.locator('.branch-banner').count(),0);await move('e2','e4');await page.waitForFunction(()=>!App.state.busy);assert.equal(await page.evaluate(()=>App.state.current.branches.length),1);await act('saveBranch');assert.equal(await page.evaluate(()=>App.state.current.branches.length),2);assert.ok(await page.evaluate(()=>fixtureOptions.every(o=>o.depth===20&&!o.infinite)));assert.equal(await page.locator('.evaluation-deltas span').count(),2);assert.doesNotMatch(await page.locator('.review-copy').textContent(),/个百分点/);
+  await act('first');assert.equal(await page.evaluate(()=>App.state.branchActive),false);assert.equal(await page.locator('.branch-banner').count(),0);await move('e2','e4');
+  // A navigation schedules analysis after a debounce; both positions must have the fixture result.
+  await page.waitForFunction(()=>{
+    const state=App.state,rows=Sprout.variationRows(state.current,0,state.branch);
+    return !state.busy&&rows.length===2&&rows.every(row=>row.evaluation?.engine==='UI fixture');
+  });
+  assert.equal(await page.evaluate(()=>App.state.current.branches.length),1);await act('saveBranch');assert.equal(await page.evaluate(()=>App.state.current.branches.length),2);assert.ok(await page.evaluate(()=>fixtureOptions.every(o=>o.depth===20&&!o.infinite)));assert.equal(await page.locator('.evaluation-deltas span').count(),2);assert.doesNotMatch(await page.locator('.review-copy').textContent(),/个百分点/);
   assert.equal(await page.evaluate(()=>App.state.branch.length),1);
   assert.equal(await page.evaluate(()=>App.state.current.moves.length),35);
-  await act('last');await act('explain');assert.match(await page.locator('#modal-content').textContent(),/白方兵从 e2 到 e4/);await act('close');
+  await act('last');assert.match(await page.locator('.review-copy').innerText(),/e4 兵控制 d5 和 f5/);
+  await act('explain');assert.match(await page.locator('#modal-content').textContent(),/引擎续着：Nc6。/);await act('close');
   await page.screenshot({path:path.join(out,'v130-variation-browser.png'),fullPage:true});
   await act('mainline');await page.locator('[data-tab=branches]').click();assert.equal(await page.locator('.branch-item').count(),2);assert.ok(await page.locator('.branch-values').count());await page.locator('[data-tab=analysis]').click();await act('first');const target=await page.evaluate(()=>Sprout.keyMoments(Sprout.timeline(App.state.current))[0].ply);
   await act('playKey');await page.waitForFunction(n=>App.state.ply===n,target,{timeout:25000});await page.waitForTimeout(600);assert.equal(await page.evaluate(()=>App.state.ply),target);

@@ -84,3 +84,20 @@ test('favorites isolate membership, sanitize input and remap imported duplicate 
  assert.deepEqual(L.validate({folders:[],entries:{g1:['missing']}}).entries,{});
  assert.deepEqual(L.validate(JSON.parse('{"folders":[],"entries":{"__proto__":["favorite"]}}')).entries,{});
 });
+test('book explanations give the position-specific idea and only a short legal continuation',()=>{
+  const rows=S.timeline(S.demo()),book=rows.filter(r=>r.review?.book);
+  assert.equal(book.length,7);
+  const plans=[];
+  for(const row of book) {
+    const details=S.explainMove(rows,row.ply);
+    assert.equal(details.paragraphs.length,2);
+    assert.ok(details.paragraphs[0].length<=32);
+    assert.doesNotMatch(details.paragraphs[0],/符合已收录|理论走法|百分点|引擎/);
+    assert.equal(details.paragraphs[1],'引擎续着：'+S.lineSan(row.fen,row.evaluation.lines[0].pv,3).join(' ')+'。');
+    plans.push(details.paragraphs[0]);
+  }
+  assert.equal(new Set(plans).size,7);
+  assert.match(plans[2],/攻击 e5 兵/);
+  const row=book[0],empty=rows.map(r=>r===row?{...r,evaluation:{lines:[{pv:[]}]}}:r);
+  assert.deepEqual(S.explainMove(empty,row.ply).paragraphs,[plans[0]]);
+});

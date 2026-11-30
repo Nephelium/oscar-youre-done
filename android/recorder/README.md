@@ -1,6 +1,6 @@
 # 奥斯卡你完了 · 独立 Android App
 
-版本 1.3.8（15），包名 `com.jingjing.chesssprout`。Android 8.0+，支持 ARM64 与 x86_64。与原开局研习室独立安装和存储，更新保留棋芽原有数据。
+当前版本见 [版本文件](../../review/version.json)，包名 `com.jingjing.chesssprout`。Android 8.0+，支持 ARM64 与 x86_64。与原开局研习室独立安装和存储，更新保留棋芽原有数据。
 
 ## 棋谱导出
 

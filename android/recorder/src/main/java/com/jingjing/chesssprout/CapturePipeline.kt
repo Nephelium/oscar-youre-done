@@ -39,8 +39,8 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
         private set
     var feedback=""
         private set
-    /** Checkmate, stalemate and dead positions end a game; repetition and the 50-move rule only allow a claim (audit M10). */
-    private fun forcedEnd()=tracker.board.isMated || tracker.board.isStaleMate || tracker.board.isInsufficientMaterial
+    /** Threefold repetition and 50 moves allow a claim; fivefold and 75 moves end the game. */
+    private fun forcedEnd()=tracker.board.isMated || PositionRules.automaticDraw(tracker.board)
     init {
         tracker.allowRollback=positionMode
         themeStore.load()?.let { recognizer.loadProfile(it) }
@@ -180,7 +180,7 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
                 for(i in 0 until issues.length()) if(issues.getJSONObject(i).optInt("at")==tracker.moves.size-change.moves.size) issues.getJSONObject(i).put("resolved",true)
                 game.getJSONObject("capture").put("frames",frames).put("state","recording")
                 if(tracker.board.isMated) game.put("result",if(tracker.board.sideToMove.toString()=="WHITE") "0-1" else "1-0")
-                else if(tracker.board.isStaleMate || tracker.board.isInsufficientMaterial) game.put("result","1/2-1/2")
+                else if(PositionRules.automaticDraw(tracker.board)) game.put("result","1/2-1/2")
                 else game.put("result","*")
                 message="已记录 $confirmedPlies 步"
                 if(!positionMode && !forcedEnd() && tracker.board.isDraw)message+=" · 可判和局面，对局若继续会接着记录"

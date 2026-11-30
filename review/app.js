@@ -49,7 +49,13 @@
   let ratings=[],ratingEditId=null,curveRange=Number(localStorage.getItem('sprout.curveRange'))||2;
   let curveMode=localStorage.getItem('sprout.curveMode')==='win'?'win':'cp',curveDrag=null,rangePointer=null,curveFrame=0,ignoreCurveClickUntil=0,skipMotion=false,frameRows=null;
   const reviewRows=()=>frameRows||(frameRows=S.timeline(current));
-  const activeRows=()=>playbackRows||(branchActive?S.variationRows(current,branchAt,branch):reviewRows());
+  let frameBranchRows=null, frameOutcome;
+  function activeRows() {
+    if(playbackRows)return playbackRows;
+    if(!branchActive)return reviewRows();
+    if(!rendering)return S.variationRows(current,branchAt,branch);
+    return frameBranchRows || (frameBranchRows=S.variationRows(current,branchAt,branch));
+  }
   const activePly=()=>branchActive?branchAt+branchPly:ply;
   let playbackRows=null,playbackEpoch=0;
   let curveBranches=new Set(),branchPickerOpen=false,curveTrackId=null;
@@ -104,10 +110,17 @@
   function saveRatings(next){const valid=Growth.list(next);localStorage.setItem('sprout.elo.v1',JSON.stringify(valid));ratings=valid;}
   let drag=null,ghost=null,ignoreBoardClickUntil=0;
   const pending = new Map();
+  const reviewCardLabels={assessment:'走法讲解',candidates:'候选走法',curve:'局面起伏'};
+  const defaultCardOrder=Object.keys(reviewCardLabels);
+  function normalizeCardOrder(value) {
+    const known=Array.isArray(value)?value.filter(id=>defaultCardOrder.includes(id)):[];
+    return [...new Set([...known,...defaultCardOrder])];
+  }
   let settings;
   try { settings = JSON.parse(localStorage.getItem('sprout.settings.v1') || '{}'); } catch (_) { settings = {}; }
   settings = {allowUndo:false,controls:false,budget:600,side:'w',moveFeedback:true,animation:!matchMedia('(prefers-reduced-motion: reduce)').matches,pieceSet:'duo',boardTheme:'duo',...settings};
   settings={...settings,...AnalysisPolicy.settings(settings)};
+  settings.reviewCardOrder=normalizeCardOrder(settings.reviewCardOrder);
   if(host){try{const value=JSON.parse(host.status()).moveFeedback;if(typeof value==='boolean')settings.moveFeedback=value;}catch(_){}}
   settings.pieceSet=ChessThemes.piece(settings.pieceSet).id;settings.boardTheme=ChessThemes.board(settings.boardTheme).id;
   const systemAppearance=matchMedia('(prefers-color-scheme: dark)');
@@ -178,6 +191,32 @@
     if(!$('#modal').open) $('#modal').showModal();
   }
   function closeModal() { $('#modal').close();videoDialog=false; }
+  function updateOrderControls() {
+    const rows=[...document.querySelectorAll('#review-card-order > li')];
+    rows.forEach((row,index)=>{
+      row.querySelector('[data-step="-1"]').disabled=index===0;
+      row.querySelector('[data-step="1"]').disabled=index===rows.length-1;
+    });
+  }
+  function orderDialog() {
+    const items=settings.reviewCardOrder.map(id=>{
+      const label=reviewCardLabels[id];
+      return `<li data-card="${id}"><span>${label}</span><button data-act="shiftCard" data-step="-1" aria-label="上移${label}">上移</button><button data-act="shiftCard" data-step="1" aria-label="下移${label}">下移</button></li>`;
+    });
+    modal('调整模块顺序',`<ol id="review-card-order">${items.join('')}</ol><span class="order-status" role="status"></span>`,
+      button('恢复默认','defaultCardOrder')+button('保存顺序','saveCardOrder','primary'));
+    updateOrderControls();
+  }
+  function shiftCard(control) {
+    const row=control.closest('li'),up=control.dataset.step==='-1';
+    const neighbor=up?row.previousElementSibling:row.nextElementSibling;
+    if(!neighbor)return;
+    if(up)neighbor.before(row);else neighbor.after(row);
+    updateOrderControls();
+    (control.disabled?row.querySelector('button:enabled'):control).focus({preventScroll:true});
+    const index=[...row.parentElement.children].indexOf(row)+1;
+    $('.order-status').textContent=reviewCardLabels[row.dataset.card]+'已移至第 '+index+' 位';
+  }
   const brandMark=()=>'<span class="brand-mark"><img src="assets/oscar-panic.png" alt="奥斯卡抱头惊恐，黑王倒下"></span>';
   function header() { return `<header class="topbar"><div class="brand">${brandMark()}<div><div class="brand-name">奥斯卡你完了</div><div class="brand-en">OSCAR, YOU’RE DONE</div></div></div><div class="offline"><span></span>在手机里，慢慢进步</div></header>`; }
   function nav() { return `<nav class="bottom-nav" aria-label="主导航">${[['home','home','开始'],['games','book','手记'],['play','spark','下棋'],['growth','trend','成长'],['settings','tune','设置']].map(([r,i,t])=>`<button class="nav-button ${route===r?'active':''}" data-route="${r}" ${route===r?'aria-current="page"':''}>${icon(i)}<span>${t}</span></button>`).join('')}</nav>`; }
@@ -277,6 +316,13 @@
   let rendering=false,frameGame=null,frameGameKey='';
   function viewGame() {
     if(playbackRows)return new Chess(playbackRows[activePly()].fen);
+    // Rendering reads the board only. Repetition history lives on its timeline row.
+    // Move handlers below still receive a game with the entire line played out.
+    if(rendering && route==='review') {
+      if(frameGame)return frameGame;
+      const row=activeRows()[activePly()];
+      if(row)return frameGame=new Chess(row.fen);
+    }
     const at=branchActive?branchAt:ply,extra=branchActive?branch.slice(0,branchPly):[];
     // Within one render() the board state cannot change; replay it once (audit H1).
     if(!rendering)return S.position(current,at,extra);
@@ -334,7 +380,7 @@
   }
   function branchPanel(){
     const rows=activeRows().slice(branchAt),list=rows.map((r,i)=>`<button class="branch-step ${i===branchPly?'active':''}" data-variation-ply="${branchAt+i}"><strong>${i?i+'. '+esc(r.san):'分支起点'}</strong><span>${score(r.evaluation)}</span><span>${S.probabilities(r.evaluation,viewSide())?.win.toFixed(1)??'—'}%</span></button>`).join('');
-    return `<div class="branch-banner"><div class="row spread"><strong>${correcting?'补录棋谱':'当前变化'} · ${branchPly}/${branch.length} 步</strong><span class="tiny">${viewLabel()} · 兵值 / 胜率</span></div><div class="branch-steps">${list}</div><div class="row">${button(correcting?'保存校对':'保存变化',correcting?'saveCorrection':'saveBranch','small soft')}${button('回到实战','mainline','small')}${button('引擎应手','engineMove','small soft',(busy&&!autoAnalyzing)||viewGame().game_over()?'disabled':'')}</div></div>`;
+    return `<div class="branch-banner"><div class="row spread"><strong>${correcting?'补录棋谱':'当前变化'} · ${branchPly}/${branch.length} 步</strong><span class="tiny">${viewLabel()} · 兵值 / 胜率</span></div><div class="branch-steps">${list}</div><div class="row">${button(correcting?'保存校对':'保存变化',correcting?'saveCorrection':'saveBranch','small soft')}${button('回到实战','mainline','small')}${button('引擎应手','engineMove','small soft',(busy&&!autoAnalyzing)||reviewResult(viewGame())?'disabled':'')}</div></div>`;
   }
 
   const curveObserver=new ResizeObserver(entries=>entries.forEach(({target})=>{if(target.isConnected)drawCurve(target);}));
@@ -349,21 +395,44 @@
     }
     return html?html+'</div>':'<p class="muted tiny">在棋盘上走子，或导入棋谱。</p>';
   }
+  function reviewResult(game) {
+    if(rendering && frameOutcome!==undefined)return frameOutcome;
+    const result=S.terminalResult(game,activeRows()[activePly()]?.repetitions);
+    if(rendering)frameOutcome=result;
+    return result;
+  }
+  function turnCaption(game) {
+    const result=reviewResult(game);
+    if(result==='1/2-1/2')return '和棋';
+    if(result)return result==='1-0'?'白方胜 · 将死':'黑方胜 · 将死';
+    if(!branchActive && ply===current.moves.length && current.result!=='*') {
+      return {'1-0':'白方胜','0-1':'黑方胜','1/2-1/2':'和棋'}[current.result]+' · 棋谱结果';
+    }
+    const claim=activeRows()[activePly()]?.repetitions>=3 || Number(game.fen().split(' ')[4])>=100;
+    return (game.turn()==='w'?'○ 白方走':'● 黑方走')+(claim?' · 可申请和棋':'');
+  }
   function positionScore(game,evaluation) {
-    if(game.in_checkmate())return game.turn()===viewSide()?'负':'胜';
-    if(game.in_draw())return '和棋';
+    const result=reviewResult(game);
+    if(result==='1/2-1/2')return '和棋';
+    if(result)return game.turn()===viewSide()?'负':'胜';
     return score(evaluation);
   }
   function analysisHtml(game,rows) {
     rows=activeRows();const index=activePly(),evaluation=current.analysis[game.fen()],row=rows[index];
-    const terminal=game.game_over(),mate=game.in_checkmate(),details=S.explainMove(rows,index,viewSide());
+    const terminal=reviewResult(game),mate=terminal && terminal!=='1/2-1/2',details=S.explainMove(rows,index,viewSide());
     let heading=row?.review?row.review.label+' · '+row.san:row?.san?'走法 · '+row.san:'起始局面',tone=row?.review?.tone||'';
     if(terminal){heading=(mate?(game.turn()==='w'?'黑方完成将杀':'白方完成将杀'):'和棋局面')+(row?.san?' · '+row.san:'');tone=mate?(game.turn()===viewSide()?'bad':'good'):'soft';}
-    const copy=details.paragraphs.filter(t=>!t.includes('百分点')&&!t.includes('评价损失')).map(esc).join('<br>');
+    const book=row?.review?.book;
+    const copy=(book?details.paragraphs.slice(0,1):details.paragraphs.filter(t=>!t.includes('百分点')&&!t.includes('评价损失'))).map(esc).join('<br>');
+    const detailLink=book && details.paragraphs.length===1 ? '' :
+      `<button class="text-button detail-link" data-act="explain">${book?'查看引擎续着':'展开完整说明'+(details.key?' · 关键节点':'')}</button>`;
     const delta=details.delta,chip=(n,suffix)=>`<span class="${n===null||n===undefined?'':n>=0?'up':'down'}">${n===null||n===undefined?'—':(n>0?'+':'')+n.toFixed(suffix==='兵'?2:1)}<small>${suffix}</small></span>`,deltas=`<div class="evaluation-deltas" aria-label="${viewLabel()}走子前后变化：兵值与获胜概率百分点" title="走子前后变化：兵值 / 获胜概率百分点">${chip(delta?.cp==null?null:delta.cp/100,'兵')}${chip(delta?.win,'%')}</div>`;
     const subtitle=(branchActive?'变化 · ':'')+(index?'第 '+row.moveNumber+' 回合 · '+(row.color==='w'?'白方':'黑方'):'起始局面');
     const depth=evaluation?.lines?.[0]?.depth||0;
-    return `<div class="analysis-card review-assessment"><div class="analysis-heading"><span class="analysis-badge ${tone}">${icon(row?.review?.book?'book':row?.review?.best?'check':'spark')}</span><div class="analysis-title"><h2>${heading}</h2><small>${subtitle}</small></div><span class="score-chip">${positionScore(game,evaluation)}</span></div>${deltas}<p class="analysis-copy review-copy" tabindex="0" aria-label="走法说明">${copy}</p><button class="text-button detail-link" data-act="explain">展开完整说明${details.key?' · 关键节点':''}</button><div class="analysis-actions">${button(busy?icon('pause')+(autoAnalyzing?'自动分析中':'暂停分析'):icon('spark')+(branchActive?'分析这条变化':isDemo(current)?'重新分析整盘':'分析整盘'),busy?'pauseAnalysis':'analyzeAll','primary')}${terminal?button('回看上一步','prev','',(branchActive?branchPly===0:ply===0)?'disabled':''):button('分析此处','analyzeHere','',busy?'disabled':'')}</div><div class="compare-slot"></div><div class="progress-slot">${busy?`<div class="analyze-progress"><div style="width:${progress}%"></div></div><p class="tiny muted" style="margin-top:6px">正在分析 · ${progress}%</p>`:''}</div><p class="analysis-depth">${icon('sprout')}${evaluation?(evaluation.precomputed?'预置分析 · ':'')+esc(evaluation.engine)+(terminal?' · 终局':depth?' · 深度 '+depth:'')+' · ':''}${viewLabel()}视角</p></div>${`<div class="analysis-card candidates-card"><div class="row spread"><h3>可以试试</h3><span class="tiny muted">点击走法推演</span></div>${!terminal&&evaluation?.lines?.some(l=>l.pv.length)?evaluation.lines.map((l,i)=>{if(!l.pv.length)return '';const san=S.lineSan(game.fen(),l.pv,6);return `<button class="candidate" data-candidate="${i}"><span class="candidate-number">${i+1}</span><span class="candidate-moves"><strong>${esc(san[0])}</strong> ${esc(san.slice(1).join(' '))}</span><span class="candidate-score">${score({lines:[l]})}</span></button>`;}).join(''):`<p class="analysis-copy" style="margin-top:12px">${terminal?'本局已结束。回到前面一步，看看还有哪些选择。':'分析当前局面后，这里会列出推荐变化。'}</p>`}</div>`}`;
+    const assessment=`<div class="analysis-card review-assessment" data-review-card="assessment"><div class="analysis-heading"><span class="analysis-badge ${tone}">${icon(row?.review?.book?'book':row?.review?.best?'check':'spark')}</span><div class="analysis-title"><h2>${heading}</h2><small>${subtitle}</small></div><span class="score-chip">${positionScore(game,evaluation)}</span></div>${deltas}<p class="analysis-copy review-copy" tabindex="0" aria-label="走法说明">${copy}</p>${detailLink}<div class="analysis-actions">${button(busy?icon('pause')+(autoAnalyzing?'自动分析中':'暂停分析'):icon('spark')+(branchActive?'分析这条变化':isDemo(current)?'重新分析整盘':'分析整盘'),busy?'pauseAnalysis':'analyzeAll','primary')}${terminal?button('回看上一步','prev','',(branchActive?branchPly===0:ply===0)?'disabled':''):button('分析此处','analyzeHere','',busy?'disabled':'')}</div><div class="compare-slot"></div><div class="progress-slot">${busy?`<div class="analyze-progress"><div style="width:${progress}%"></div></div><p class="tiny muted" style="margin-top:6px">正在分析 · ${progress}%</p>`:''}</div><p class="analysis-depth">${icon('sprout')}${evaluation?(evaluation.precomputed?'预置分析 · ':'')+esc(evaluation.engine)+(terminal?' · 终局':depth?' · 深度 '+depth:'')+' · ':''}${viewLabel()}视角</p></div>`;
+    const candidates=`<div class="analysis-card candidates-card" data-review-card="candidates"><div class="row spread"><h3>候选走法</h3><span class="tiny muted">点击走法推演</span></div>${!terminal&&evaluation?.lines?.some(l=>l.pv.length)?evaluation.lines.map((l,i)=>{if(!l.pv.length)return '';const san=S.lineSan(game.fen(),l.pv,6);return `<button class="candidate" data-candidate="${i}"><span class="candidate-number">${i+1}</span><span class="candidate-moves"><strong>${esc(san[0])}</strong> ${esc(san.slice(1).join(' '))}</span><span class="candidate-score">${score({lines:[l]})}</span></button>`;}).join(''):`<p class="analysis-copy" style="margin-top:12px">${terminal?'本局已结束。回到前面一步，看看还有哪些选择。':'分析当前局面后，这里会列出推荐变化。'}</p>`}</div>`;
+    const cards={assessment,candidates,curve:`<div class="analysis-card" data-review-card="curve"><div class="row spread"><h3>局面起伏</h3><button class="text-button" data-tab="moves">查看棋谱 ${icon('next')}</button></div>${chart(rows)}</div>`};
+    return settings.reviewCardOrder.map(id=>cards[id]).join('');
   }
   function navigationHtml(){
     const at=activePly(),base=branchActive?branchAt:0,end=branchActive?branchAt+branch.length:current.moves.length;
@@ -378,20 +447,22 @@
   }
   function reviewPage() {
     const g=viewGame(),rows=reviewRows(),sum=S.summary(current,viewSide(),rows),issues=current.issues.filter(i=>!i.resolved);
-    return `<main class="review-page"><header class="review-header"><button class="icon-button" data-act="home" aria-label="返回对局">${icon('back')}</button><div class="review-title grow"><h1>${esc(current.title)}</h1><p>${branchActive?(correcting?'校对棋谱':'自由推演'):esc(current.source)+' · '+current.moves.length+' 步'+(isDemo(current)?' · 不计入手记':'')}</p></div>${isDemo(current)?'<span class="pill gray">演示</span>':button('管理','rename','small')}${button(icon('export')+'导出','export','small')}</header><div class="stats compact-stats"><div class="stat"><strong>${sum.score??'—'}</strong><span>${viewLabel()}表现分</span></div><div class="stat"><strong>${sum.mistakes}</strong><span>失误 / 严重失误</span></div><div class="stat"><strong>${sum.analyzed}/${sum.total}</strong><span>已分析的${viewLabel()}走法</span></div></div><div class="review-grid"><section class="board-section"><div class="board-toolbar"><span class="turn-chip">${g.in_checkmate()?(g.turn()==='w'?'黑方胜 · 将死':'白方胜 · 将死'):g.in_draw()?'和棋':g.turn()==='w'?'○ 白方走':'● 黑方走'}</span>${branchActive?'<span class="pill warn">'+(correcting?'补录中':'变化')+'</span>':''}<button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转棋盘</button></div><div class="board-wrap"><div class="evaluation-bar ${flip?'black-view':''}" aria-label="${viewLabel()}局面评价"><div class="evaluation-white" style="height:${g.in_checkmate()?(g.turn()===viewSide()?0:100):g.in_draw()?50:numeric(current.analysis[g.fen()])===null?50:50+Math.tanh(numeric(current.analysis[g.fen()])/450)*46}%"></div></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></div><div class="board-caption"><span>${branchActive?'在棋盘上继续走子':selected?'选择落点':'点选棋子，试试另一种走法'}</span><span class="score-chip">${viewLabel()} ${positionScore(g,current.analysis[g.fen()])}</span></div>${navigationHtml()}${branchActive?branchPanel():branch.length?button('继续刚才的变化','resumeBranch','small soft resume-branch'):''}</section><section class="analysis-section">${captureSegmentsHtml()}${issues.length?`<div class="issue-card"><div class="grow"><strong>${issues.length} 处棋谱需要校对</strong><p>保留了对应画面，可从这里补录。</p></div>${button('查看','issues','small')}</div>`:''}<div class="review-tabs"><button class="review-tab ${tab==='analysis'?'active':''}" data-tab="analysis">复盘</button><button class="review-tab ${tab==='moves'?'active':''}" data-tab="moves">棋谱</button><button class="review-tab ${tab==='branches'?'active':''}" data-tab="branches">分支 <small>${current.branches.length}</small></button></div>${tab==='analysis'?analysisHtml(g,rows):tab==='moves'?`<div class="analysis-card"><div class="row spread"><h3>局面起伏</h3><span class="tiny muted">${viewLabel()}视角</span></div>${chart(rows)}<div class="row spread" style="margin-top:10px"><h3>实战棋谱</h3><button class="text-button" data-act="rename">改名</button></div><div class="move-list">${movesHtml(rows)}</div></div>`:`<div class="analysis-card"><h3>不同的走法，分别留下</h3><p class="tiny muted" style="margin-top:7px">新路线满 3 步自动保存 · ${viewLabel()}视角 · 显示各分支末步局面</p><div class="branch-list">${current.branches.length?current.branches.map((b,i)=>{const last=S.variationRows(current,b.at,b.moves).at(-1),prob=S.probabilities(last.evaluation,viewSide());return `<button class="branch-item ${branchId===b.id&&branchActive?'active':''}" data-branch="${i}"><div class="row spread"><strong>分支 ${i+1}</strong><span class="branch-values">${score(last.evaluation)} <small>兵值</small> · ${prob?prob.win.toFixed(1)+'%':'—'} <small>胜率</small></span></div><small>从实战第 ${b.at} 步分出 · ${b.moves.length} 步</small><p>${esc(S.lineSan(rows[b.at].fen,b.moves,8).join(' '))}</p></button>`;}).join(''):'<p class="tiny muted">新路线走满 3 步后自动保存，也可随时点击保存变化。</p>'}</div></div>`}${tab==='analysis'?`<div class="analysis-card"><div class="row spread"><h3>局面起伏</h3><button class="text-button" data-tab="moves">查看棋谱 ${icon('next')}</button></div>${chart(rows)}</div>`:''}</section></div></main>`;
+    return `<main class="review-page"><header class="review-header"><button class="icon-button" data-act="home" aria-label="返回对局">${icon('back')}</button><div class="review-title grow"><h1>${esc(current.title)}</h1><p>${branchActive?(correcting?'校对棋谱':'自由推演'):esc(current.source)+' · '+current.moves.length+' 步'+(isDemo(current)?' · 不计入手记':'')}</p></div>${isDemo(current)?'<span class="pill gray">演示</span>':button('管理','rename','small')}${button(icon('export')+'导出','export','small')}</header><div class="stats compact-stats"><div class="stat"><strong>${sum.score??'—'}</strong><span>${viewLabel()}表现分</span></div><div class="stat"><strong>${sum.mistakes}</strong><span>失误 / 严重失误</span></div><div class="stat"><strong>${sum.analyzed}/${sum.total}</strong><span>已分析的${viewLabel()}走法</span></div></div><div class="review-grid"><section class="board-section"><div class="board-toolbar"><span class="turn-chip">${turnCaption(g)}</span>${branchActive?'<span class="pill warn">'+(correcting?'补录中':'变化')+'</span>':''}<button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转棋盘</button></div><div class="board-wrap"><div class="evaluation-bar ${flip?'black-view':''}" aria-label="${viewLabel()}局面评价"><div class="evaluation-white" style="height:${g.in_checkmate()?(g.turn()===viewSide()?0:100):reviewResult(g)==='1/2-1/2'?50:numeric(current.analysis[g.fen()])===null?50:50+Math.tanh(numeric(current.analysis[g.fen()])/450)*46}%"></div></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></div><div class="board-caption"><span>${branchActive?'在棋盘上继续走子':selected?'选择落点':'点选棋子，试试另一种走法'}</span><span class="score-chip">${viewLabel()} ${positionScore(g,current.analysis[g.fen()])}</span></div>${navigationHtml()}${branchActive?branchPanel():branch.length?button('继续刚才的变化','resumeBranch','small soft resume-branch'):''}</section><section class="analysis-section">${captureSegmentsHtml()}${issues.length?`<div class="issue-card"><div class="grow"><strong>${issues.length} 处棋谱需要校对</strong><p>保留了对应画面，可从这里补录。</p></div>${button('查看','issues','small')}</div>`:''}<div class="review-tabs"><button class="review-tab ${tab==='analysis'?'active':''}" data-tab="analysis">复盘</button><button class="review-tab ${tab==='moves'?'active':''}" data-tab="moves">棋谱</button><button class="review-tab ${tab==='branches'?'active':''}" data-tab="branches">分支 <small>${current.branches.length}</small></button>${tab==='analysis'?'<button class="text-button order-cards" data-act="orderCards" aria-label="调整模块顺序">排序</button>':''}</div>${tab==='analysis'?analysisHtml(g,rows):tab==='moves'?`<div class="analysis-card"><div class="row spread"><h3>局面起伏</h3><span class="tiny muted">${viewLabel()}视角</span></div>${chart(rows)}<div class="row spread" style="margin-top:10px"><h3>实战棋谱</h3><button class="text-button" data-act="rename">改名</button></div><div class="move-list">${movesHtml(rows)}</div></div>`:`<div class="analysis-card"><h3>不同的走法，分别留下</h3><p class="tiny muted" style="margin-top:7px">新路线满 3 步自动保存 · ${viewLabel()}视角 · 显示各分支末步局面</p><div class="branch-list">${current.branches.length?current.branches.map((b,i)=>{const last=S.variationRows(current,b.at,b.moves).at(-1),prob=S.probabilities(last.evaluation,viewSide());return `<button class="branch-item ${branchId===b.id&&branchActive?'active':''}" data-branch="${i}"><div class="row spread"><strong>分支 ${i+1}</strong><span class="branch-values">${score(last.evaluation)} <small>兵值</small> · ${prob?prob.win.toFixed(1)+'%':'—'} <small>胜率</small></span></div><small>从实战第 ${b.at} 步分出 · ${b.moves.length} 步</small><p>${esc(S.lineSan(rows[b.at].fen,b.moves,8).join(' '))}</p></button>`;}).join(''):'<p class="tiny muted">新路线走满 3 步后自动保存，也可随时点击保存变化。</p>'}</div></div>`}</section></div></main>`;
   }
   function render() {
     if(drag)return;
     if(playing)return;
     const activeBoard=$('#chessboard');
-    if((route==='play'||route==='review')&&current&&activeBoard?.dataset.record===current.id&&activeBoard.dataset.fen===viewGame().fen()&&activeBoard.dataset.flip===String(flip)&&BoardMotion.isPlaying(activeBoard)){clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;}
+    if((route==='play'||route==='review')&&current&&activeBoard?.dataset.record===current.id&&activeBoard.dataset.flip===String(flip)&&BoardMotion.isPlaying(activeBoard)&&activeBoard.dataset.fen===viewGame().fen()){clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;}
     const analysisScroll=$('.analysis-section')?.scrollTop||0,battleScroll=$('.battle-panel')?.scrollTop||0;
     const scroll=window.scrollY,previous=BoardMotion.snapshot($('#chessboard'));
     const retainedCurve=(curveDrag||rangePointer!==null||document.activeElement?.id==='curve-scrub')?$('.curve-interaction'):null;
-    frameRows=null;frameGame=null;rendering=true;
-    try{renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve);}finally{rendering=false;frameGame=null;}
+    frameRows=null;frameGame=null;frameBranchRows=null;frameOutcome=undefined;rendering=true;
+    try{renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve);}finally{rendering=false;frameGame=null;frameBranchRows=null;}
   }
   function renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve) {
+    const focusedCell=$('#chessboard [data-square]:focus');
+    const focusSquare=focusedCell?.closest('#chessboard')?.dataset.record===current?.id ? focusedCell?.dataset.square : null;
     applyAppearance();
     const html=route==='review'&&current?reviewPage():route==='games'?gamesPage():route==='play'?playPage():route==='growth'?growthPage():route==='settings'?settingsPage():home();
     if(retainedCurve&&route==='review'){
@@ -414,7 +485,7 @@
       updateAround($('#app'),fresh);
     }else $('#app').innerHTML=html;
     if((route==='review'||route==='play'&&battle&&records.some(r=>r.id===battle.id))&&current){
-      renderBoard();
+      renderBoard(focusSquare);
       BoardMotion.play(previous,$('#chessboard'),settings.animation&&!skipMotion);skipMotion=false;
       if(route==='review'&&!branchActive&&tab==='analysis'&&ply>0){
         const rows=reviewRows(),review=rows[ply].review;
@@ -423,13 +494,13 @@
         }
       }
       const slot=$('.compare-slot');
-      if(slot&&!slot.children.length)slot.innerHTML=`<span class="compare-hint">${icon('spark')}${viewGame().game_over()?'回到前面，寻找另一种选择':'直接在棋盘上推演，试试其他选择'}</span>`;
+      if(slot&&!slot.children.length)slot.innerHTML=`<span class="compare-hint">${icon('spark')}${reviewResult(viewGame())?'回到前面，寻找另一种选择':'直接在棋盘上推演，试试其他选择'}</span>`;
     }
     curveObserver.disconnect();document.querySelectorAll('.curve').forEach(svg=>{drawCurve(svg);curveObserver.observe(svg);});
     if($('.analysis-section'))$('.analysis-section').scrollTop=analysisScroll;if($('.battle-panel'))$('.battle-panel').scrollTop=battleScroll;
     window.scrollTo(0,scroll);persistView();
   }
-  function renderBoard() {
+  function renderBoard(focusSquare=$('#chessboard [data-square]:focus')?.dataset.square) {
     const element=$('#chessboard');if(!element)return;
     const g=viewGame(),legal=selected?g.moves({square:selected,verbose:true}).filter(m=>m.captured!=='k').map(m=>m.to):[];
     const last=branchActive?branch[branchPly-1]:current.moves[ply-1];
@@ -444,6 +515,7 @@
     if(route!=='play'&&candidate&&!selected){const coord=s=>{const f='abcdefgh'.indexOf(s[0]),r=8-Number(s[1]);return [((flip?7-f:f)+.5)*100,((flip?7-r:r)+.5)*100];},a=coord(candidate.slice(0,2)),b=coord(candidate.slice(2,4)),length=Math.hypot(b[0]-a[0],b[1]-a[1]),angle=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;squares.push(`<svg class="arrows" viewBox="0 0 800 800" aria-hidden="true"><path d="M0,-6.5 H${length-31} V-20 L${length},0 L${length-31},20 V6.5 H0 A6.5,6.5 0 0 1 0,-6.5 Z" transform="translate(${a[0]} ${a[1]}) rotate(${angle})" fill="#d89b36" opacity=".85"/></svg>`);}
     element.dataset.fen=g.fen();element.dataset.record=current.id;element.dataset.flip=String(flip);
     element.innerHTML=squares.join('');
+    if(focusSquare)element.querySelector(`[data-square="${focusSquare}"]`)?.focus({preventScroll:true});
   }
   function openRecord(id) {
     pauseBattle();stopPlayback();clearTimeout(autoTimer);current=isDemo({id})?demoRecord:allStored().find(r=>r.id===id);if(!current)return;closeModal();
@@ -460,7 +532,7 @@
     const value=S.uci(m);selected=null;
     if(current.source==='手动录入'&&!branchActive&&ply===current.moves.length) {
       current.moves.push(value);ply++;
-      if(g.in_checkmate())current.result=g.turn()==='w'?'0-1':'1-0';else if(g.in_draw())current.result='1/2-1/2';
+      current.result=S.terminalResult(g) || current.result;
       save();
     }
     else {if(!branchActive){branchAt=ply;branch=[];branchPly=0;branchId=null;branchActive=true;}if(branchPly<branch.length){storeBranch();branch=branch.slice(0,branchPly);branchId=null;}branch.push(value);branchPly=branch.length;storeBranch();}
@@ -548,16 +620,38 @@
     list.forEach(r=>{if(r.source==='演示棋谱')r.source='演示推演';if(S.utf8Length(JSON.stringify(r))>S.RECORD_LIMIT)throw Error('「'+r.title+'」超过单篇 12 MB 上限，本次没有导入任何内容。');});
     const importedRatings=data?.elo===undefined?null:Growth.merge(ratings,data.elo);
     const importedLibrary=data?.library?NotebookLibrary.merge(library,data.library,prepared.ids,S.id):null;
-    const written=[];
-    try{for(const r of list){save(r);written.push(r);}}
-    catch(error){
-      for(const r of written){try{if(host)host.deleteGame(r.id);}catch(_){/* best effort rollback */}}
-      const ids=new Set(written.map(r=>r.id));records=records.filter(r=>!ids.has(r.id));legacyDemos=legacyDemos.filter(r=>!ids.has(r.id));
-      if(!host)localStorage.setItem('sprout.games.v1',JSON.stringify(allStored()));
-      throw Error('导入未完成，已撤回本次写入的 '+written.length+' 篇：'+error.message);
+    const written=[],previous=new Map(),nextRecords=list.concat(records);
+    function writeStorage(key,value) {
+      const old=localStorage.getItem(key);
+      localStorage.setItem(key,JSON.stringify(value));
+      previous.set(key,old);
     }
-    if(importedRatings)saveRatings(importedRatings);
-    if(importedLibrary)saveLibrary(importedLibrary);
+    try {
+      if(host) {
+        for(const r of list) {
+          const error=host.saveGame(JSON.stringify(r));
+          if(error)throw Error(error);
+          written.push(r.id);
+        }
+      }
+      if(importedRatings)writeStorage('sprout.elo.v1',importedRatings);
+      if(importedLibrary)writeStorage('sprout.library.v1',importedLibrary);
+      if(!host && list.length)writeStorage('sprout.games.v1',nextRecords.concat(legacyDemos));
+    } catch(error) {
+      let rollbackFailed=false;
+      for(const [key,old] of [...previous].reverse()) {
+        try {if(old===null)localStorage.removeItem(key);else localStorage.setItem(key,old);}
+        catch(_){rollbackFailed=true;}
+      }
+      for(const id of written) {
+        try {if(host.deleteGame(id))rollbackFailed=true;}catch(_){rollbackFailed=true;}
+      }
+      if(rollbackFailed){refresh();throw Error('导入中断，部分记录或设置未能撤回，请核对本地手记。');}
+      throw Error('导入未完成，原有手记与设置已保留。'+error.message);
+    }
+    records=nextRecords;
+    if(importedRatings)ratings=importedRatings;
+    if(importedLibrary)library=importedLibrary;
     closeModal();if(list.length)openRecord(list[0].id);else{route='growth';render();}toast('已导入 '+list.length+' 篇手记'+(importedRatings?'和 Elo 记录。':'。'));
   }
   function recordDialog() {
@@ -652,6 +746,22 @@
     openRecord(demoRecord.id);toast('已附整盘深度分析，试试下一步查看走法评价。');
   }
   const actions={
+    orderCards:orderDialog,
+    shiftCard,
+    defaultCardOrder:()=>{
+      const list=$('#review-card-order');
+      defaultCardOrder.forEach(id=>list.append(list.querySelector(`[data-card="${id}"]`)));
+      updateOrderControls();
+      $('.order-status').textContent='已恢复默认顺序';
+    },
+    saveCardOrder:()=>{
+      const order=[...document.querySelectorAll('#review-card-order > li')].map(row=>row.dataset.card);
+      const next={...settings,reviewCardOrder:normalizeCardOrder(order)};
+      localStorage.setItem('sprout.settings.v1',JSON.stringify(next));
+      settings=next;
+      closeModal();render();
+      $('[data-act="orderCards"]')?.focus({preventScroll:true});
+    },
     autoUpdate:()=>{settings.autoUpdate=settings.autoUpdate===false;localStorage.setItem('sprout.settings.v1',JSON.stringify(settings));render();if(settings.autoUpdate)checkUpdates();},
     checkUpdate:()=>checkUpdates(true),
     downloadUpdate:()=>{if(host&&typeof host.openRelease==='function')host.openRelease();},
@@ -712,7 +822,12 @@
     prev:()=>branchActive?goBranch(branchPly-1):goTo(ply-1),
     mainline:()=>{curveTrackId=null;stopPlayback();clearTimeout(autoTimer);pauseForNavigation();branchActive=false;correcting=false;selected=null;ply=branchAt;render();},
     resumeBranch:()=>{branchActive=true;correcting=false;branchPly=Math.min(branchPly,branch.length);render();autoBranchAnalysis();},
-    explain:()=>modal('逐步复盘说明',S.explainMove(activeRows(),activePly(),viewSide()).paragraphs.map(t=>'<p class="explanation-paragraph">'+esc(t)+'</p>').join('')),
+    explain:()=>{
+      const rows=activeRows(),index=activePly(),row=rows[index];
+      const paragraphs=S.explainMove(rows,index,viewSide()).paragraphs;
+      const content=row?.review?.book?paragraphs.slice(1):paragraphs;
+      modal(row?.review?.book?'理论走法 · '+esc(row.san):'逐步复盘说明',content.map(t=>'<p class="explanation-paragraph">'+esc(t)+'</p>').join(''));
+    },
     stopPlayback:()=>{stopPlayback();render();},playKey:()=>playToKey(1),prevKey:()=>playToKey(-1),
     analyzeAll:()=>analyze(true),analyzeHere:()=>analyze(false),pauseAnalysis:()=>{pauseAnalysis();flushSaves();render();},
     compare:()=>{const before=S.timeline(current)[ply-1];const input=current.analysis[before.fen]?.lines?.[0]?.pv?.[0];if(!input)return;branchAt=ply-1;branch=[];branchPly=0;branchId=null;branchActive=true;correcting=false;applyMove(input);},
@@ -981,7 +1096,7 @@
   document.addEventListener('pointerup',event=>endDrag(event));
   document.addEventListener('pointercancel',event=>endDrag(event,true));
   document.addEventListener('keydown',event=>{if(route==='review'&&!$('#modal').open&&!['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)){const point=event.target.closest('[data-ply],[data-variation-ply],[data-saved-branch]');if(point&&['Enter',' '].includes(event.key)){if(point.dataset.savedBranch!==undefined)openCompared(point.dataset.savedBranch,Number(point.dataset.branchPly));else if(point.dataset.variationPly!==undefined)goBranch(Number(point.dataset.variationPly)-branchAt);else goTo(Number(point.dataset.ply));event.preventDefault();return;}if(event.key==='Home'){actions.first();event.preventDefault();}if(event.key==='End'){actions.last();event.preventDefault();}if(event.key==='ArrowLeft'){event.shiftKey?actions.prevKey():actions.prev();event.preventDefault();}if(event.key==='ArrowRight'){event.shiftKey?actions.playKey():actions.next();event.preventDefault();}}});
-  $('#file-input').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>12*1024*1024)throw Error('请选择小于 12 MB 的棋谱文件。');const text=await file.text();importRecords(text);}catch(error){toast(error.message);}finally{event.target.value='';}});
+  $('#file-input').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>S.BACKUP_LIMIT)throw Error('棋谱或备份文件超过 32 MB。');const text=await file.text();importRecords(text);}catch(error){toast(error.message);}finally{event.target.value='';}});
   document.addEventListener('pointerdown',event=>{const card=event.target.closest('.record-card');if(!card||event.button!==0)return;swipe={card,x:event.clientX,y:event.clientY,id:event.pointerId,started:false};});
   document.addEventListener('pointermove',event=>{if(!swipe||swipe.id!==event.pointerId)return;const dx=event.clientX-swipe.x,dy=event.clientY-swipe.y;if(!swipe.started&&Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){swipe=null;return;}if(Math.abs(dx)>18&&Math.abs(dx)>Math.abs(dy)){swipe.started=true;swipe.card.setPointerCapture(event.pointerId);swipe.card.closest('.record-swipe').classList.toggle('open',dx<0);suppressCardClick=Date.now()+500;}});
   for(const type of ['pointerup','pointercancel'])document.addEventListener(type,()=>{swipe=null;});

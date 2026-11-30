@@ -7,6 +7,9 @@ import com.github.bhlangonijr.chesslib.Board
  * Neither chesslib nor Stockfish validates these states; Stockfish behaviour is undefined for them (audit H2/L1).
  */
 object PositionRules {
+    // Callers check mate first, including on the 150th halfmove.
+    fun automaticDraw(board: Board): Boolean = board.isStaleMate || board.isInsufficientMaterial ||
+        board.halfMoveCounter >= 150 || board.isRepetition(5)
     private data class Right(val king: String,val kingPiece: Char,val rook: String,val rookPiece: Char)
     private val castlingSquares=mapOf('K' to Right("e1",'K',"h1",'R'),'Q' to Right("e1",'K',"a1",'R'),
         'k' to Right("e8",'k',"h8",'r'),'q' to Right("e8",'k',"a8",'r'))

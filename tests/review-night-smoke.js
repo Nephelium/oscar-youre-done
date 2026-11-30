@@ -17,7 +17,8 @@ async function main(){
   await page.reload();assert.equal(await page.locator('html').getAttribute('data-appearance'),'light');
   await page.locator('[data-route=settings]').click();await page.locator('#appearance-mode').selectOption('dark');
   await page.emulateMedia({colorScheme:'light'});assert.equal(await page.locator('html').getAttribute('data-appearance'),'dark');
-  await page.locator('#appearance-mode').selectOption('system');assert.equal(await page.locator('html').getAttribute('data-appearance'),'light');
+  await page.locator('#appearance-mode').selectOption('system');
+  await page.waitForFunction(()=>document.documentElement.dataset.appearance==='light',null,{timeout:3000});
   const sets=await page.evaluate(()=>ChessThemes.pieces),shots=[];
   for(const p of sets)for(const mode of ['light','dark']){
    await page.evaluate(({p,mode})=>localStorage.setItem('sprout.settings.v1',JSON.stringify({...App.state.settings,pieceSet:p.id,boardTheme:'duo',appearance:mode})),{p,mode});

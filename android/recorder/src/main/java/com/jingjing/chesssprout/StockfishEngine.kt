@@ -105,7 +105,7 @@ class StockfishEngine(private val context: Context) {
         PositionRules.problem(fen)?.let { error("这个局面无法分析：$it") }
         val engineFen = PositionRules.sanitize(fen)
         val board = Board().apply { loadFromFen(engineFen) }
-        if (board.isMated || board.isStaleMate || board.isDraw) {
+        if (board.isMated || PositionRules.automaticDraw(board)) {
             val mate = if (board.isMated) (if (fen.split(' ')[1] == "w") -1 else 1) else null
             return JSONObject().put("engine", name).put("budget", budget).put("lines", JSONArray().put(JSONObject().put("depth",0)
                 .put("cp", if(mate==null)0 else mate*100000).put("mate", if(mate==null)JSONObject.NULL else 0).put("terminal",true)

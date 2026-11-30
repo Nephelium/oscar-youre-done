@@ -6,7 +6,15 @@
   'use strict';
   const START = new Chess().fen();
   // Lichess chess-openings, C53 Classical Variation (CC0), pinned in demo-analysis.md.
-  const OPENING = ['e2e4','e7e5','g1f3','b8c6','f1c4','f8c5','c2c3'];
+  const OPENING = [
+    {move:'e2e4',note:'e4 兵控制 d5 和 f5，为 f1 象打开斜线。'},
+    {move:'e7e5',note:'黑兵占住 e5，控制 d4，并为 f8 象打开斜线。'},
+    {move:'g1f3',note:'白马攻击 e5 兵，同时控制 d4。'},
+    {move:'b8c6',note:'c6 马护住 e5 兵，白马若吃兵，黑马可以回吃。'},
+    {move:'f1c4',note:'白象瞄准 f7 兵，白方王翼的易位通道也已腾空。'},
+    {move:'f8c5',note:'黑象沿 c5–f2 斜线瞄准 f2 兵，途中控制 d4。'},
+    {move:'c2c3',note:'c3 兵支援 d4，准备让 d 兵推进攻击 c5 象。'}
+  ];
   const id = () => 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   const uci = m => m.from + m.to + (m.promotion || '');
   // Backups and imports share one byte limit on every platform (audit M1).
@@ -87,18 +95,38 @@
   }
   // ---- Shared replay cache (audit H1). Rows are frozen and copied by callers. ----
   const REPLAY_LIMIT = 400, replays = new Map();
+  function repetitionKey(game, fen) {
+    const [pieces, side, rights, ep] = fen.split(' ');
+    // An en-passant target distinguishes positions only if a legal capture exists.
+    if (ep !== '-') {
+      const rank = side === 'w' ? '5' : '4';
+      for (const offset of [-1, 1]) {
+        const file = ep.charCodeAt(0) + offset;
+        if (file < 97 || file > 104) continue;
+        const square = String.fromCharCode(file) + rank, pawn = game.get(square);
+        if (pawn?.type === 'p' && pawn.color === side &&
+            game.moves({square, verbose:true}).some(m => m.to === ep && m.flags.includes('e'))) {
+          return [pieces, side, rights, ep].join(' ');
+        }
+      }
+    }
+    return [pieces, side, rights, '-'].join(' ');
+  }
   function replay(initialFen, inputs) {
     const key = initialFen + '|' + inputs.join(' ');
     const hit = replays.get(key);
     if (hit) { replays.delete(key); replays.set(key, hit); return hit; }
-    const g = new Chess(initialFen), rows = [Object.freeze({ply: 0, fen: g.fen()})], ucis = [];
+    const g = new Chess(initialFen), rows = [Object.freeze({ply: 0, fen: g.fen(), repetitions:1})], ucis = [];
+    const counts = new Map([[repetitionKey(g,g.fen()),1]]);
     inputs.forEach((input, i) => {
       const before = g.fen(), moveNumber = Number(before.split(' ')[5]), m = move(g, input);
       if (!m) { const error = Error('第 ' + (i + 1) + ' 步无法合法重放。'); error.ply = i + 1; throw error; }
       ucis.push(uci(m));
-      rows.push(Object.freeze({ply: i+1, moveNumber, move: input, san: m.san, color: m.color, piece:m.piece, from:m.from, to:m.to, promotion:m.promotion, captured:m.captured, flags:m.flags, check:g.in_check(), mate:g.in_checkmate(), fen: g.fen()}));
+      const fen = g.fen(), key = repetitionKey(g,fen), repetitions = (counts.get(key) || 0) + 1;
+      counts.set(key,repetitions);
+      rows.push(Object.freeze({ply: i+1, moveNumber, move: input, san: m.san, color: m.color, piece:m.piece, from:m.from, to:m.to, promotion:m.promotion, captured:m.captured, flags:m.flags, check:g.in_check(), mate:g.in_checkmate(), fen, repetitions}));
     });
-    const result = {rows, ucis, terminal: terminalResult(g)};
+    const result = {rows, ucis, terminal: terminalResult(g,rows.at(-1).repetitions)};
     replays.set(key, result);
     if (replays.size > REPLAY_LIMIT) replays.delete(replays.keys().next().value);
     return result;
@@ -160,7 +188,14 @@
     record.revisions = (Array.isArray(raw.revisions) ? raw.revisions : []).slice(-REVISION_LIMIT);
     record.undoEvents = Array.isArray(raw.undoEvents) ? raw.undoEvents : [];
     const terminal = replayed.terminal;
-    if (terminal) {
+    if (!terminal) {
+      for (const issue of record.issues) {
+        if (isTailWarning(issue) && issue.resolution === 'terminal-mainline') {
+          issue.resolved = false;
+          delete issue.resolution;
+        }
+      }
+    } else {
       record.result = terminal;
       // Legacy end-of-capture warnings have no target placement. Keep the issue
       // and its evidence, but a legal terminal mainline settles this tail warning.
@@ -171,8 +206,15 @@
     }
     return record;
   }
-  function terminalResult(game) {
-    return game.in_checkmate() ? (game.turn()==='w'?'0-1':'1-0') : game.in_draw() ? '1/2-1/2' : null;
+  function terminalResult(game, repetitions) {
+    if (game.in_checkmate()) return game.turn() === 'w' ? '0-1' : '1-0';
+    const halfmoves = Number(game.fen().split(' ')[4]);
+    if (game.in_stalemate() || game.insufficient_material() || halfmoves >= 150) return '1/2-1/2';
+    if (repetitions === undefined && halfmoves >= 16) {
+      const moves = game.history({verbose:true}).map(uci);
+      if (moves.length >= 16) repetitions = replay(game.header().FEN || START,moves).rows.at(-1).repetitions;
+    }
+    return repetitions >= 5 ? '1/2-1/2' : null;
   }
   function isTailWarning(issue) {
     return !issue.placement && !issue.continuationId && (issue.kind==='unconfirmed-tail' ||
@@ -217,7 +259,8 @@
     if (text[0] === '{' || text[0] === '[' && !/^\[\w+\s+"/.test(text)) {
       let data; try { data = JSON.parse(text); } catch (_) { throw Error('JSON 内容不完整。'); }
       const records = data.games || (Array.isArray(data) ? data : [data]);
-      if (!Array.isArray(records) || records.length > 500) throw Error('一次最多导入 500 局。');
+      const backup = data.schema === 1 && Array.isArray(data.games);
+      if (!Array.isArray(records) || (!backup && records.length > 500)) throw Error('一次最多导入 500 局。');
       return records.map(validate);
     }
     const g = new Chess();
@@ -312,7 +355,7 @@
     let book = (record.initialFen || START) === START;
     return base.rows.map((r, i) => {
       if (!i) return {...r, evaluation: analysis[r.fen]};
-      book = book && OPENING[i-1] === base.ucis[i-1];
+      book = book && OPENING[i-1]?.move === base.ucis[i-1];
       const review = assess(analysis[base.rows[i-1].fen], analysis[r.fen], r.color, r.move);
       if(book && review && review.loss < 90)Object.assign(review,{book:true,label:'理论走法',tone:'book'});
       return {...r, evaluation: analysis[r.fen], review};
@@ -364,10 +407,17 @@
   function explainMove(rows,index,side='w') {
     const row=rows[index],before=rows[index-1],paragraphs=[];
     if(!row)return {paragraphs:[],delta:null,key:null};
-    const game=new Chess(row.fen),delta=before?evaluationChange(before.evaluation,row.evaluation,side):null;
+    const delta=before?evaluationChange(before.evaluation,row.evaluation,side):null;
+    if(row.review?.book) {
+      paragraphs.push(OPENING[row.ply-1].note);
+      const pv=lineSan(row.fen,row.evaluation?.lines?.[0]?.pv,3);
+      if(pv.length)paragraphs.push('引擎续着：'+pv.join(' ')+'。');
+      return {paragraphs,delta,key:keyMoments(rows).find(k=>k.ply===row.ply) || null};
+    }
+    const game=new Chess(row.fen);
     if(row.move) {
       paragraphs.push(describeMove(row)+'。'+(row.mate?'这一手完成将杀。':row.check?'同时形成将军，对手须先解将。':''));
-      if(row.review)paragraphs.push(row.review.label+'。'+(row.review.book?'符合已收录的意大利开局理论走序。':row.review.best?'这是当前搜索的首选走法。':row.review.loss<90?'与引擎首选的评价差距较小。':''));
+      if(row.review)paragraphs.push(row.review.label+'。'+(row.review.best?'这是当前搜索的首选走法。':row.review.loss<90?'与引擎首选的评价差距较小。':''));
     }else paragraphs.push('这是'+(row.variation?'变化':'记录')+'的起始局面，轮到'+sideName(game.turn())+'走。');
     if(delta) {
       const parts=[];
@@ -382,7 +432,8 @@
       if(best.length)paragraphs.push('当时优先考虑 '+best[0]+'，推荐线为 '+best.join(' → ')+'。');
     }
     if(game.in_checkmate())paragraphs.push(sideName(game.turn())+'王已无合法解法，对局结束。');
-    else if(game.in_draw())paragraphs.push(game.in_stalemate()?'当前无合法走法且未被将军，形成逼和。':'当前局面满足和棋条件。');
+    else if(terminalResult(game,row.repetitions))paragraphs.push(game.in_stalemate()?'当前无合法走法且未被将军，形成逼和。':'当前局面已达到自动和棋条件。');
+    else if(row.repetitions>=3 || Number(row.fen.split(' ')[4])>=100)paragraphs.push('行棋方可以申请和棋，也可以继续走子。');
     else {
       const captures=game.moves({verbose:true}).filter(m=>m.captured&&m.captured!=='k').sort((a,b)=>VALUES[b.captured]-VALUES[a.captured]);
       const seen=new Set(),danger=[];

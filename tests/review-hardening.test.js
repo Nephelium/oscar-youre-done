@@ -2,6 +2,54 @@
 const test=require('node:test'),assert=require('node:assert/strict'),S=require('../review/core.js');
 const {Chess}=require('../vendor/chess.min.js');
 
+test('claimable draws preserve recorded results and tail warnings; forced draws settle them',()=>{
+  const cycle=['g1f3','g8f6','f3g1','f6g8'];
+  const moves=n=>Array.from({length:n},()=>cycle).flat();
+  const record=(n,result)=>S.validate({moves:moves(n),result,issues:[{kind:'unconfirmed-tail',at:4*n,resolved:false}]});
+  for(const result of ['*','1-0','0-1','1/2-1/2']) {
+    const r=record(2,result);
+    assert.equal(r.result,result);
+    assert.equal(r.issues[0].resolved,false);
+    const pgn=S.toPgn(r);
+    assert.ok(pgn.includes('[Result "'+result+'"]'));
+    assert.ok(pgn.replace(/\{[^}]*\}/g,'').trimEnd().endsWith(result));
+  }
+  const legacy=record(2,'1/2-1/2');
+  Object.assign(legacy.issues[0],{resolved:true,resolution:'terminal-mainline'});
+  assert.equal(S.validate(legacy).issues[0].resolved,false);
+  for(const n of [3,4]) {
+    const r=record(n,'*');
+    assert.equal(r.result,n===4?'1/2-1/2':'*');
+    assert.equal(r.issues[0].resolved,n===4);
+    assert.equal(S.terminalResult(S.position(r)),n===4?'1/2-1/2':null);
+  }
+  for(const n of [99,100,149,150]) {
+    const fen='4k3/8/8/8/8/8/R7/4K3 w - - '+n+' 80';
+    assert.equal(S.validate({initialFen:fen,moves:[],result:'1-0'}).result,n===150?'1/2-1/2':'1-0');
+  }
+  assert.equal(S.terminalResult(new Chess('7k/6Q1/5K2/8/8/8/8/8 b - - 150 80')),'1-0');
+});
+
+test('repetition identity includes only a legally available en-passant capture',()=>{
+  const moves=['g1f3','g8f6','f3g1','f6g8'];
+  for(const [placement,count] of [
+    ['4k1n1/8/8/3p4/8/8/8/4K1N1',2],
+    ['4k1n1/8/8/3pP3/8/8/8/4K1N1',1],
+    ['k3r1n1/8/8/3pP3/8/8/8/4K1N1',2]
+  ]) {
+    const r=S.validate({initialFen:placement+' w - d6 0 2',moves});
+    assert.equal(S.timeline(r).at(-1).repetitions,count);
+  }
+});
+
+test('own backups round-trip above 500 games; standalone bulk import retains its limit',()=>{
+  for(const size of [500,501,1000]) {
+    const games=Array.from({length:size},(_,i)=>({id:'audit-'+i,moves:[]}));
+    assert.equal(S.importText(JSON.stringify({schema:1,games})).length,size);
+    if(size>500)assert.throws(()=>S.importText(JSON.stringify(games)),/500/);
+  }
+});
+
 test('illegal positions are named before they reach an engine',()=>{
  assert.equal(S.positionProblem(S.START),null);
  assert.equal(S.positionProblem('4k3/8/8/8/8/8/4Q3/4K3 b - - 0 1'),null);

@@ -7,6 +7,17 @@ import org.junit.Test
 
 /** Regression tests for the 2026-11-01 code audit (H2, L1, M4, M9, M12). */
 class AuditHardeningTest {
+    @Test fun claimablePositionsStillAllowMovesBeforeAutomaticDraw() {
+        val board = Board()
+        repeat(4) { cycle ->
+            listOf("Nf3", "Nf6", "Ng1", "Ng8").forEach { assertTrue(board.doMove(it)) }
+            assertEquals(cycle == 3, PositionRules.automaticDraw(board))
+        }
+        for (clock in listOf(100, 149, 150)) {
+            board.loadFromFen("4k3/8/8/8/8/8/R7/4K3 w - - $clock 80")
+            assertEquals(clock == 150, PositionRules.automaticDraw(board))
+        }
+    }
     private fun placement(vararg moves: String): String {val b=Board();moves.forEach{b.doMove(it)};return b.fen.substringBefore(' ')}
 
     @Test fun illegalPositionsAreRejectedBeforeTheEngine() {

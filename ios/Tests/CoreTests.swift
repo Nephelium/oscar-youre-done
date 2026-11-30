@@ -20,6 +20,16 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(end["mate"] as? Bool, true)
         XCTAssertThrowsError(try rules.position(ChessRules.startFEN, moves:["e2e5"]))
     }
+    func testClaimableAndForcedDrawsUseTheRecordedHistory() throws {
+        let rules = try rules()
+        let cycle = ["g1f3", "g8f6", "f3g1", "f6g8"]
+        let three = try rules.position(ChessRules.startFEN, moves: cycle + cycle)
+        XCTAssertEqual(three["terminal"] as? Bool, false)
+        XCTAssertEqual(three["result"] as? String, "*")
+        let five = try rules.position(ChessRules.startFEN, moves: cycle + cycle + cycle + cycle)
+        XCTAssertEqual(five["draw"] as? Bool, true)
+        XCTAssertEqual(five["result"] as? String, "1/2-1/2")
+    }
     func testUniqueTwoPlyRecoveryAndTerminalKingMask() throws {
         let rules=try rules(),after=try rules.position(ChessRules.startFEN,moves:["e2e4","e7e5"])
         let matched=try rules.match(ChessRules.startFEN,placement:(after["fen"] as! String).components(separatedBy:" ")[0])
