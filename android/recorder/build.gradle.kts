@@ -3,7 +3,8 @@ import org.gradle.api.tasks.Sync
 plugins { id("com.android.application") }
 
 // One version source for Android, iOS and the shared UI (audit L12).
-val appVersion = groovy.json.JsonSlurper().parse(rootProject.projectDir.parentFile.resolve("review/version.json")) as Map<*, *>
+val versionFile = rootProject.layout.projectDirectory.file("../review/version.json")
+val appVersion = groovy.json.JsonSlurper().parseText(providers.fileContents(versionFile).asText.get()) as Map<*, *>
 
 android {
     namespace = "com.jingjing.chesssprout"

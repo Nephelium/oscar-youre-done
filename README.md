@@ -24,7 +24,7 @@
 | Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.10/oscar-youre-done-1.3.10.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
 | iPhone / iPad | [下载 IPA](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa) | iOS 17.0+，arm64；使用电脑与自己的 Apple 账号签名安装 |
 
-复盘页支持调整走法讲解、候选走法和局面起伏的顺序。理论走法改为逐手简评，分支浏览减少重复计算。本版修复了大于 500 篇的备份无法恢复、三次重复局面可能覆盖棋谱赛果的问题。iOS 同步源码，现有 IPA 为 1.3.7 构建 2。
+在首页或「小练习」点「摆局练习」可摆放棋子、设置先走方和特殊权利，随后选择本地 Stockfish 分析或无提示的双边试走。复盘页支持调整走法讲解、候选走法和局面起伏的顺序。理论走法改为逐手简评，分支浏览减少重复计算。本版修复了大于 500 篇的备份无法恢复、三次重复局面可能覆盖棋谱赛果的问题。iOS 同步源码，现有 IPA 为 1.3.7 构建 2。
 
 | 能力 | Android | iOS（模拟器已验证） |
 | --- | :---: | :---: |

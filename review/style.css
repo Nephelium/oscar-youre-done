@@ -268,3 +268,19 @@ html[data-platform=ios] :is(input:not([type=range]):not([type=checkbox]):not([ty
 #review-card-order button {min-width:48px;min-height:44px;border-radius:8px;color:var(--green-dark);background:var(--paper)}
 #review-card-order button:disabled {opacity:.36}
 .order-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.setup-board {max-width:356px;margin:8px auto 12px;touch-action:pan-y}
+.setup-palette {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:5px 0}
+.setup-palette button,.setup-tools button {border:1px solid var(--line);border-radius:8px;background:var(--paper);min-height:40px}
+.setup-palette img {display:block;width:30px;height:30px;margin:auto;object-fit:contain}
+#position-editor [data-tool][aria-pressed=true] {outline:2px solid var(--green);outline-offset:-2px}
+.setup-tools,.solo-tools {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.setup-tools button {flex:1;padding:3px 6px}
+.setup-fields {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}
+.setup-fields label,.setup-ep {display:grid;gap:4px;font-weight:650}
+.setup-fields input,.setup-fields select,.setup-ep input {width:100%;min-width:0}
+.setup-rights {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0;padding:8px;border:1px solid var(--line)}
+.setup-entry {margin:0 0 12px}
+.quick-card[data-act=editPosition] {grid-column:1/-1}
+.solo-board {width:min(100%,550px);margin:auto}
+.solo-tools .button {flex:1}
+@media(max-height:520px) and (min-width:600px){.solo-board{width:min(100%,calc(100dvh - 140px))}.solo-tools .button{padding-inline:3px}}
