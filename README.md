@@ -24,7 +24,7 @@
 | Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.4.0/oscar-youre-done-1.4.0.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
 | iPhone / iPad | [下载 IPA](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa) | iOS 17.0+，arm64；使用电脑与自己的 Apple 账号签名安装 |
 
-1.4.0 把首页、手记、下棋、成长和设置整理成同一套墨绿与暖白的棋谱手记。复盘可以连续走子，回到列表时会回到刚打开的那一局。成长页集中显示当前 Elo、最近一次变化和历史曲线。Android 改进了棋盘定位和录屏棋谱还原，同一份 67 个半回合的录屏在测试模拟器上的平均导入时间从 53.3 秒缩短至 43.0 秒。
+1.4.0 把首页、手记、下棋、成长和设置整理成同一套墨绿与暖白的棋谱手记。复盘可以连续走子，回到列表时会回到刚打开的那一局。成长页集中显示当前 Elo、累计变化、最高分和历史曲线。Android 改进了棋盘定位和录屏棋谱还原，同一份 67 个半回合的录屏在测试模拟器上的平均导入时间从 53.3 秒缩短至 43.0 秒。
 
 | 能力 | Android | iOS（模拟器已验证） |
 | --- | :---: | :---: |
