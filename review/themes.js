@@ -35,14 +35,19 @@
     const id=piece(settings.pieceSet).id,value=settings.pieceSizes?.[id];
     return typeof value==='number'&&Number.isFinite(value)?Math.max(85,Math.min(125,value)):id==='duo'?100:112;
   };
+  let appliedTheme;
   function apply(settings,systemDark=false){
     const b=board(settings.boardTheme),isDark=dark(settings,systemDark),palette=colors(b.id,isDark);
+    const set=piece(settings.pieceSet).id,size=scale(settings);
+    const key=[b.id,isDark,set,size].join('|');
+    if(key===appliedTheme)return;
+    appliedTheme=key;
     document.documentElement.dataset.appearance=isDark?'dark':'light';
     document.documentElement.style.colorScheme=isDark?'dark':'light';
     ['light-square','dark-square','board-edge','last-light','last-dark','board-accent','coord-light','coord-dark'].forEach((k,i)=>document.documentElement.style.setProperty('--'+k,palette[i]));
     document.documentElement.dataset.boardTheme=b.id;
-    document.documentElement.dataset.pieceSet=piece(settings.pieceSet).id;
-    document.documentElement.style.setProperty('--piece-size',(91*scale(settings)/100)+'%');
+    document.documentElement.dataset.pieceSet=set;
+    document.documentElement.style.setProperty('--piece-size',(91*size/100)+'%');
     for(const side of ['light','dark'])document.documentElement.style.setProperty('--texture-'+side,b.texture?`url("assets/pieces/board-${b.texture}-${side}.png")`:'none');
   }
   const api={pieces,boards,piece,board,url,apply,scale,dark,colors};

@@ -18,7 +18,7 @@ class VideoPrefetchTest {
                 repeat(20) {
                     val expected=serial.next{false}!!;val actual=ahead.next{false}!!
                     try {assertEquals(expected.timeMs,actual.timeMs);assertTrue(expected.bitmap.sameAs(actual.bitmap))}
-                    finally{expected.bitmap.recycle();actual.bitmap.recycle()}
+                    finally{expected.bitmap.recycle();ahead.release(actual.bitmap)}
                 }
                 Thread.sleep(150)
                 assertTrue("Only a queued frame and one in flight",ahead.convertedFrames<=22)

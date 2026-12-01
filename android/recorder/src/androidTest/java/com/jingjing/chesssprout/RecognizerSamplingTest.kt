@@ -10,6 +10,31 @@ import java.io.File
 import org.json.JSONObject
 
 class RecognizerSamplingTest {
+    @Test fun incrementalFeaturesMatchFullExtractionAfterInteriorAndEdgeEdits() {
+        val old=ReferenceBoardRecognizer()
+        val fresh=BoardRecognizer()
+        val full=old.javaClass.declaredMethods.single{it.name=="features"}.apply{isAccessible=true}
+        val sample=fresh.javaClass.declaredMethods.single{it.name=="samples"}.apply{isAccessible=true}
+        val incremental=fresh.javaClass.declaredMethods.single{it.name=="recognitionFeature"}.apply{isAccessible=true}
+        val image=Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888)
+        val box=RectF(0f,0f,1f,1f)
+        val held=mutableListOf<Pair<FloatArray,FloatArray>>()
+        try {
+            image.eraseColor(0xff808080.toInt())
+            for((x,y,color) in listOf(Triple(12,12,0xff646668.toInt()),Triple(13,12,0xff909090.toInt()),
+                Triple(3,3,0xff445566.toInt()),Triple(12,12,0xff808080.toInt()),Triple(13,12,0xff909090.toInt()))) {
+                image.setPixel(x,y,color)
+                @Suppress("UNCHECKED_CAST") val expected=full.invoke(old,image,box,null) as List<FloatArray>
+                val data=sample.invoke(fresh,image,box)
+                for(i in 0..63){
+                    val actual=incremental.invoke(fresh,data,i) as FloatArray
+                    assertArrayEquals(expected[i],actual,0f)
+                    if(i==0)held.add(actual to actual.copyOf())
+                }
+            }
+            for((reference,original) in held)assertArrayEquals(original,reference,0f)
+        }finally{image.recycle()}
+    }
     @Test fun featureValuesAndDominantColorTiesRemainBitExact() {
         val old=ReferenceBoardRecognizer();val fresh=BoardRecognizer()
         val oldMethod=old.javaClass.declaredMethods.single{it.name=="features"}.apply{isAccessible=true}
@@ -45,6 +70,7 @@ class RecognizerSamplingTest {
             assertTrue(old.loadProfile(profile));assertTrue(fresh.loadProfile(profile))
             for(round in 0..2)for(original in images) {
                 val image=if(round==1)Bitmap.createScaledBitmap(original,537,maxOf(1,original.height*537/original.width),false) else original
+                assertEquals("coarse grid before refinement",old.locate(image),fresh.locate(image))
                 old.region=null;fresh.region=null
                 repeat(2) {
                     val before=System.nanoTime();val a=old.recognize(image);oldNs+=System.nanoTime()-before

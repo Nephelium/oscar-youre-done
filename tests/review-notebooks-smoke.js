@@ -9,6 +9,13 @@ async function main(){
    delete full.notebook;delete practice.notebook;localStorage.setItem('sprout.games.v1',JSON.stringify([full,practice]));
   });await page.reload();await page.waitForFunction(()=>window.App);
   assert.match(await page.title(),/奥斯卡你完了/);await page.screenshot({path:'android/recorder/build/reports/oscar-home-390.png',fullPage:true});
+  const recent=page.locator('.record-card[data-open="qa_full"]');
+  await recent.scrollIntoViewIfNeeded();
+  const scroll=await page.evaluate(()=>scrollY);
+  await recent.click();await page.locator('[data-act="home"]').click();
+  assert.equal(await page.evaluate(()=>App.state.route),'home');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.open),'qa_full');
+  assert.ok(Math.abs(await page.evaluate(()=>scrollY)-scroll)<=1);
   await page.locator('[data-route="games"]').first().click();assert.equal(await page.locator('[data-open="qa_full"]').count(),1);assert.equal(await page.locator('[data-open="qa_practice"]').count(),0);
   await page.locator('[data-book="practice"]').click();assert.equal(await page.locator('[data-open="qa_full"]').count(),0);assert.equal(await page.locator('[data-open="qa_practice"]').count(),1);
   await page.screenshot({path:'android/recorder/build/reports/oscar-notebooks-390.png',fullPage:true});

@@ -18,6 +18,22 @@ async function main(){
  const clickMove=async(a,b)=>page.evaluate(([a,b])=>{document.querySelector(`[data-square="${a}"]`).click();document.querySelector(`[data-square="${b}"]`).click();},[a,b]);
  try{
   await page.goto(pathToFileURL(path.resolve(__dirname,'../review/index.html')).href);
+  await page.locator('.nav-button[data-route=play]').click();
+  await page.locator('label').filter({has:page.locator('input[name=play-level][value="7"]')}).click();
+  await page.locator('input[name=play-side][value=b]').check();
+  await page.locator('#play-time').selectOption('5');
+  await page.locator('.nav-button[data-route=settings]').click();
+  for(const name of ['analysis','data','play','appearance']){
+    await page.locator(`[data-act=jumpSetting][data-section="${name}"]`).click();
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'setting-'+name);
+  }
+  await page.locator('.nav-button[data-route=play]').click();
+  assert.equal(await page.locator('input[name=play-level]:checked').inputValue(),'7');
+  assert.equal(await page.locator('input[name=play-side]:checked').inputValue(),'b');
+  assert.equal(await page.locator('#play-time').inputValue(),'5');
+  await page.locator('.nav-button[data-route=home]').click();
+  await page.reload();
+
   await act('import');await page.locator('#import-text').fill('1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *');await act('importText');
   await act('analyzeAll');const before=await page.evaluate(()=>cancels);
   await act('next');await act('prev');await act('last');

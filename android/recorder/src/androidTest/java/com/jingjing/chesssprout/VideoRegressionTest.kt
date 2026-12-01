@@ -15,6 +15,31 @@ import java.io.File
 /** Private fixture supplied externally; never bundled in either APK. */
 @RunWith(AndroidJUnit4::class)
 class VideoRegressionTest {
+    @Test fun timeLegalReconstructionAgainstReferenceGame() {
+        val directory=InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)!!
+        val moves=JSONObject(File(directory,"regression-reference.json").readText()).getJSONArray("moves")
+        val expected=(0 until moves.length()).map(moves::getString)
+        val board=com.github.bhlangonijr.chesslib.Board()
+        val placements=expected.map { input ->
+            check(board.doMove(com.github.bhlangonijr.chesslib.move.Move(input,board.sideToMove),true))
+            board.fen.substringBefore(' ')
+        }
+        val times=mutableListOf<Double>()
+        repeat(15){round ->
+            val tracker=CaptureTracker().apply{allowRollback=false}
+            val start=System.nanoTime()
+            for(placement in placements){
+                tracker.accept(placement)
+                repeat(3){tracker.accept(placement)}
+            }
+            val elapsed=(System.nanoTime()-start)/1e6
+            assertEquals(expected,tracker.moves)
+            if(round>=4)times.add(elapsed)
+        }
+        val name=InstrumentationRegistry.getArguments().getString("reportName")?:"tracker-timing.json"
+        File(directory,name).writeText(JSONObject().put("plies",expected.size).put("runsMs",JSONArray(times))
+            .put("medianMs",times.sorted()[times.size/2]).toString(2))
+    }
     @Test fun importProvidedVideoFromInitialBoard() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val directory=context.getExternalFilesDir(null)!!

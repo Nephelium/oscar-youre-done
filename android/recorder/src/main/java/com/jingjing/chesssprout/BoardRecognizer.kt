@@ -19,6 +19,11 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
     private val banks=mutableMapOf<String,MutableMap<Char,MutableList<FloatArray>>>()
     private var appearance="light"
     private var cachedTemplates: Map<Char,List<FloatArray>>?=null
+    // Raw sample equality also covers antialiasing, overlays and changed backgrounds.
+    // Keep these inputs separate from the distance cache, whose reference can be older.
+    private val cellSamples=Array(64){IntArray(64+576)}
+    private val backgrounds=arrayOfNulls<DoubleArray>(64)
+    private val cellFeatures=arrayOfNulls<FloatArray>(64)
     private val cachedFeatures=arrayOfNulls<FloatArray>(64)
     private val cachedDistances=arrayOfNulls<List<Pair<Char,Double>>>(64)
     private var lastFingerprint: IntArray?=null
@@ -117,18 +122,50 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
         val minimum = min(w,h); val step = max(3, minimum/75)
         var best = 0.0; var box: RectF? = null
         var bestX=0;var bestY=0;var bestSize=0
-        fun score(x: Int,y: Int,size: Int): Double {
-            val sums=Array(2){DoubleArray(3)};val squares=Array(2){DoubleArray(3)}
-            for(row in 0..7)for(col in 0..7)for(sample in 0..3) {
-                val dx=if(sample%2==0).08 else .92;val dy=if(sample<2).08 else .92
-                val px=(x+(col+dx)*size/8).toInt().coerceIn(0,w-1);val py=(y+(row+dy)*size/8).toInt().coerceIn(0,h-1)
-                val color=pixels[py*w+px];val parity=(row+col)%2
-                for(channel in 0..2){val value=((color shr(16-channel*8))and 255).toDouble();sums[parity][channel]+=value;squares[parity][channel]+=value*value}
+        // A candidate samples 128 pixels of each square colour. A channel sum fits
+        // in 16 bits, so all three exact integer sums can travel in one Long.
+        val channels=LongArray(pixels.size)
+        val squared=pixels // The packed thumbnail is no longer needed after conversion.
+        for(i in pixels.indices){
+            val color=pixels[i]
+            val r=(color ushr 16) and 255;val g=(color ushr 8) and 255;val b=color and 255
+            channels[i]=r.toLong() or (g.toLong() shl 16) or (b.toLong() shl 32)
+            squared[i]=r*r+g*g+b*b
+        }
+        val xs=IntArray(w*16);val ys=IntArray(h*16)
+        var sampledSize=-1
+        fun coordinates(target:IntArray,limit:Int,stride:Int,size:Int){
+            for(origin in 0..limit-size)for(i in 0..15){
+                val offset=if(i%2==0).08 else .92
+                target[origin*16+i]=(origin+(i/2+offset)*size/8).toInt()*stride
             }
-            var contrast=0.0;var variance=0.0
-            for(channel in 0..2){contrast+=abs(sums[0][channel]/128-sums[1][channel]/128)
-                for(parity in 0..1)variance+=max(0.0,squares[parity][channel]/128-(sums[parity][channel]/128)*(sums[parity][channel]/128))}
-            return if(contrast/3>8)contrast/3-sqrt(variance/6)*2.8 else -1.0
+        }
+        fun score(x:Int,y:Int,size:Int):Double {
+            if(size!=sampledSize){
+                coordinates(xs,w,1,size);coordinates(ys,h,w,size);sampledSize=size
+            }
+            var even=0L;var odd=0L;var squareSum=0
+            for(row in 0..15){
+                val base=ys[y*16+row]
+                var first=0L;var second=0L
+                for(pair in 0..3){
+                    val col=x*16+pair*4
+                    val a=base+xs[col];val b=base+xs[col+1]
+                    val c=base+xs[col+2];val d=base+xs[col+3]
+                    first+=channels[a]+channels[b];second+=channels[c]+channels[d]
+                    squareSum+=squared[a]+squared[b]+squared[c]+squared[d]
+                }
+                if((row/2)%2==0){even+=first;odd+=second}else{even+=second;odd+=first}
+            }
+            // Means and variances have power-of-two denominators. Summing the
+            // squared RGB terms together preserves the original score exactly.
+            var contrast=0.0;var variance=squareSum/128.0
+            for(channel in 0..2){
+                val a=((even ushr (16*channel)) and 65535L)/128.0
+                val b=((odd ushr (16*channel)) and 65535L)/128.0
+                contrast+=abs(a-b);variance-=a*a+b*b
+            }
+            return if(contrast/3>8)contrast/3-sqrt(max(0.0,variance)/6)*2.8 else -1.0
         }
         var size = minimum
         while (size >= minimum*0.58) {
@@ -228,19 +265,19 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
         val sampled=samples(image,box)
         // Compare each cell against the last classified frame, never against the
         // immediately preceding animation frame. Slow cumulative motion must count.
-        val fingerprint=IntArray(64*24*24) { sampled.pixels[sampled.fingerprint[it]] }
-        if(lastBlackBottom==blackBottom && lastObservation!=null && unchanged(fingerprint,lastFingerprint)) {
+
+        if(lastBlackBottom==blackBottom && lastObservation!=null && unchanged(sampled,lastFingerprint)) {
             reusedFrames++;return lastObservation
         }
         classifiedFrames++
-        val features = features(image, box,sampled)
         val templates=banks[appearanceOf(image,box)]?:return null
         val labels = StringBuilder(); var confidence = 0.0
         var uncertain=0
         if(cachedTemplates!==templates) {
             cachedTemplates=templates;cachedFeatures.fill(null);cachedDistances.fill(null)
         }
-        for ((index,feature) in features.withIndex()) {
+        for(index in 0..63) {
+            val feature=recognitionFeature(sampled,index)
             val distances = if(canReuseDistances(feature,cachedFeatures[index],cachedDistances[index]))cachedDistances[index]!! else templates.map { (piece, variants) ->
                 var best=Double.POSITIVE_INFINITY
                 for(variant in variants) {
@@ -265,18 +302,24 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
             if(empty>0) text.append(empty); text.toString()
         }
         return Observation(placement, confidence/64).also {
+            val fingerprint=lastFingerprint?:IntArray(sampled.fingerprint.size)
+            for(i in fingerprint.indices)fingerprint[i]=sampled.pixels[sampled.fingerprint[i]]
             lastObservation=it;lastFingerprint=fingerprint;lastBlackBottom=blackBottom
         }
     }
-    private fun unchanged(current: IntArray,previous: IntArray?): Boolean {
-        if(previous==null || current.size!=previous.size)return false
+    private fun unchanged(sampled:Samples,previous:IntArray?):Boolean {
+        if(previous==null)return false
         for(cell in 0..63) {
             var total=0
-            for(i in cell*576 until (cell+1)*576)for(channel in 0..2) {
-                val shift=channel*8
-                val delta=abs(((current[i] shr shift)and 255)-((previous[i] shr shift)and 255))
-                if(delta>12)return false
-                total+=delta
+            for(i in cell*576 until (cell+1)*576){
+                val current=sampled.pixels[sampled.fingerprint[i]];val last=previous[i]
+                if(current==last)continue
+                for(channel in 0..2){
+                    val shift=channel*8
+                    val delta=abs(((current shr shift)and 255)-((last shr shift)and 255))
+                    if(delta>12)return false
+                    total+=delta
+                }
             }
             // Tiny codec noise is ignored only when every cell remains unchanged.
             if(total>576*3)return false
@@ -295,6 +338,7 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
     }
     private fun canReuseDistances(current: FloatArray,previous: FloatArray?,distances: List<Pair<Char,Double>>?): Boolean {
         if(previous==null || distances==null)return false
+        if(current===previous)return true
         val delta=distance(current,previous,Double.POSITIVE_INFINITY)
         if(delta==0.0)return true
         // Triangle inequality: every template distance changes by at most delta.
@@ -305,31 +349,61 @@ class BoardRecognizer(var blackBottom: Boolean = false) {
     private fun features(image: Bitmap, box: RectF, existing: Samples?=null): List<FloatArray> {
         val sampled=existing?:samples(image,box)
         return (0 until 64).map { index ->
-            // Estimate the dominant edge colour. Four corner averages are unstable near
-            // antialiasing, coordinate labels, and a one-pixel crop error at grid boundaries.
-            var keyCount=0
-            for(sample in 0 until 16)for(edge in 0..3) {
-                val color=sampled.pixels[sampled.edges[index*64+sample*4+edge]]
-                val key=(((color shr 19)and 31)shl 10) or (((color shr 11)and 31)shl 5) or ((color shr 3)and 31)
-                edgeColors[sample*4+edge]=color
-                if(edgeCounts[key]++==0)edgeKeys[keyCount++]=key
+            val bg=background(sampled,index)
+            FloatArray(576*3).also { values ->
+                for(i in 0 until 576)writePixel(values,i,sampled.pixels[sampled.features[index*576+i]],bg)
             }
-            // Keep first-insertion tie breaking and original summation order,
-            // matching LinkedHashMap.maxBy without per-frame maps/boxed colors.
-            var bestKey=edgeKeys[0]
-            for(i in 1 until keyCount)if(edgeCounts[edgeKeys[i]]>edgeCounts[bestKey])bestKey=edgeKeys[i]
-            val count=edgeCounts[bestKey];val bg=DoubleArray(3)
-            for(color in edgeColors) {
-                val key=(((color shr 19)and 31)shl 10) or (((color shr 11)and 31)shl 5) or ((color shr 3)and 31)
-                if(key==bestKey)for(c in 0..2)bg[c]+=((color shr(16-c*8))and 255).toDouble()/count
-            }
-            for(i in 0 until keyCount)edgeCounts[edgeKeys[i]]=0
-            val values=FloatArray(24*24*3)
-            for(y in 0 until 24) for(x in 0 until 24) {
-                val color=sampled.pixels[sampled.features[index*576+y*24+x]]
-                for(c in 0..2) values[(y*24+x)*3+c]=((((color shr (16-c*8)) and 255)-bg[c])/255).toFloat()
-            }
-            values
         }
+    }
+    private fun writePixel(values:FloatArray,index:Int,color:Int,bg:DoubleArray){
+        val start=index*3
+        for(c in 0..2)values[start+c]=((((color shr (16-c*8)) and 255)-bg[c])/255).toFloat()
+    }
+    private fun recognitionFeature(sampled:Samples,index:Int):FloatArray {
+        val inputs=cellSamples[index]
+        val old=cellFeatures[index]
+        val lastBackground=backgrounds[index]
+        var changedEdge=false
+        for(i in 0 until 64){
+            val color=sampled.pixels[sampled.edges[index*64+i]]
+            if(inputs[i]!=color){inputs[i]=color;changedEdge=true}
+        }
+        val bg=if(changedEdge || lastBackground==null)background(sampled,index) else lastBackground
+        backgrounds[index]=bg
+        val rebuild=old==null || !bg.contentEquals(lastBackground)
+        var values=if(rebuild)FloatArray(576*3) else requireNotNull(old)
+        for(i in 0 until 576){
+            val color=sampled.pixels[sampled.features[index*576+i]]
+            if(rebuild || color!=inputs[64+i]){
+                // Cached distances may still refer to old. Copy on the first edit.
+                if(values===old)values=old.copyOf()
+                writePixel(values,i,color,bg)
+                inputs[64+i]=color
+            }
+        }
+        cellFeatures[index]=values
+        return values
+    }
+    private fun background(sampled:Samples,index:Int):DoubleArray {
+        // Estimate the dominant edge colour. Four corner averages are unstable near
+        // antialiasing, coordinate labels, and a one-pixel crop error at grid boundaries.
+        var keyCount=0
+        for(sample in 0 until 16)for(edge in 0..3) {
+            val color=sampled.pixels[sampled.edges[index*64+sample*4+edge]]
+            val key=(((color shr 19)and 31)shl 10) or (((color shr 11)and 31)shl 5) or ((color shr 3)and 31)
+            edgeColors[sample*4+edge]=color
+            if(edgeCounts[key]++==0)edgeKeys[keyCount++]=key
+        }
+        // Keep first-insertion tie breaking and original summation order,
+        // matching LinkedHashMap.maxBy without per-frame maps/boxed colors.
+        var bestKey=edgeKeys[0]
+        for(i in 1 until keyCount)if(edgeCounts[edgeKeys[i]]>edgeCounts[bestKey])bestKey=edgeKeys[i]
+        val count=edgeCounts[bestKey];val bg=DoubleArray(3)
+        for(color in edgeColors) {
+            val key=(((color shr 19)and 31)shl 10) or (((color shr 11)and 31)shl 5) or ((color shr 3)and 31)
+            if(key==bestKey)for(c in 0..2)bg[c]+=((color shr(16-c*8))and 255).toDouble()/count
+        }
+        for(i in 0 until keyCount)edgeCounts[edgeKeys[i]]=0
+        return bg
     }
 }

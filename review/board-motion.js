@@ -4,26 +4,28 @@
   function snapshot(board){
     if(!board)return null;
     const rect=board.getBoundingClientRect();
-    return {fen:board.dataset.fen,record:board.dataset.record,flip:board.dataset.flip,pieces:[...board.querySelectorAll('[data-piece]')].map(img=>{
+    return {fen:board.dataset.fen,ply:Number(board.dataset.boardPly),record:board.dataset.record,flip:board.dataset.flip,pieces:[...board.querySelectorAll('[data-piece]')].map(img=>{
       const r=img.getBoundingClientRect();
       return {square:img.parentElement.dataset.square,key:img.dataset.piece,x:r.left-rect.left,y:r.top-rect.top,width:r.width,height:r.height,src:img.src};
     })};
+  }
+  function stepPairs(move,reverse){
+    const pairs=[[move.from,move.to]],rank=move.from[1];
+    if(move.flags.includes('k'))pairs.push(['h'+rank,'f'+rank]);
+    if(move.flags.includes('q'))pairs.push(['a'+rank,'d'+rank]);
+    return reverse?pairs.map(([a,b])=>[b,a]):pairs;
   }
   function transition(from,to){
     function find(a,b,reverse){
       const g=new root.Chess(a);
       for(const m of g.moves({verbose:true})){
         g.move(m);const match=g.fen()===b;g.undo();
-        if(match){
-          const pairs=[[m.from,m.to]];
-          if(m.flags.includes('k'))pairs.push(['h'+m.from[1],'f'+m.from[1]]);
-          if(m.flags.includes('q'))pairs.push(['a'+m.from[1],'d'+m.from[1]]);
-          return reverse?pairs.map(([a,b])=>[b,a]):pairs;
-        }
+        if(match)return stepPairs(m,reverse);
       }
       return [];
     }
-    return find(from,to,false).concat(find(to,from,true));
+    const forward=find(from,to,false);
+    return forward.length?forward:find(to,from,true);
   }
   function pathPairs(rows,from,to){
     const low=Math.min(from,to),high=Math.max(from,to),positions=new Map();
@@ -68,5 +70,5 @@
     if(badge)badge.animate([{opacity:0},{opacity:1}],{duration:Math.min(130,duration/2),delay:Math.min(130,duration/2),fill:'backwards'});
   }
   const isPlaying=board=>!!board?.getAnimations({subtree:true}).some(a=>a.playState==='running');
-  root.BoardMotion={snapshot,play,isPlaying,pathPairs};
+  root.BoardMotion={snapshot,play,isPlaying,pathPairs,stepPairs};
 })(typeof window!=='undefined'?window:globalThis);

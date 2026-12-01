@@ -64,7 +64,7 @@ class MainActivity: ComponentActivity() {
     private fun systemNight()=(resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES
     @Suppress("DEPRECATION")
     private fun applyAppearance(dark: Boolean) {
-        val color=if(dark)0xff162022.toInt() else 0xfffaf8f1.toInt()
+        val color=if(dark)0xff162022.toInt() else 0xfff7f6ef.toInt()
         web.setBackgroundColor(color)
         (web.parent as? FrameLayout)?.setBackgroundColor(color)
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
@@ -92,8 +92,8 @@ class MainActivity: ComponentActivity() {
         if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false)
         else window.decorView.systemUiVisibility=android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
-        val frame=FrameLayout(this).apply{setBackgroundColor(0xfffaf8f1.toInt())}
-        web=WebView(this).apply{setBackgroundColor(0xfffaf8f1.toInt())}
+        val frame=FrameLayout(this).apply{setBackgroundColor(0xfff7f6ef.toInt())}
+        web=WebView(this).apply{setBackgroundColor(0xfff7f6ef.toInt())}
         frame.addView(web,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
         applyAppearance(systemNight())
         frame.setOnApplyWindowInsetsListener { view,insets ->

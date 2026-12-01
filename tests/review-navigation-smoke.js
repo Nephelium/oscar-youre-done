@@ -11,6 +11,18 @@ async function main(){
   await page.goto(pathToFileURL(path.resolve(__dirname,'../review/index.html')).href);await act('demo');
   assert.equal(await page.locator('.moments-bar').count(),0);
   assert.deepEqual(await page.locator('.transport button').evaluateAll(es=>es.map(e=>e.dataset.act)),['first','prevKey','prev','next','playKey','last']);
+  const next=page.locator('.transport [data-act=next]');
+  await next.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(()=>App.state.ply),2);
+  assert.equal(await next.evaluate(el=>el===document.activeElement),true);
+  await page.locator('[data-act=export]').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.getByRole('dialog').getAttribute('aria-labelledby'),'modal-title');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.act),'export');
+  await go(0);
   const check=async action=>{
    const from=await page.evaluate(()=>App.state.ply),start=Date.now();await act(action);
    assert.ok(await page.evaluate(()=>App.state.playing));

@@ -15,6 +15,8 @@ async function main(){
   await page.locator('[data-act="next"]').click();await page.screenshot({path:path.join(out,'android-stockfish-analysis.png'),animations:'disabled'});
   await page.reload();await page.waitForFunction(()=>window.App&&App.state.current);assert.equal(await page.evaluate(()=>Object.keys(App.state.current.analysis).length),5);
   assert.equal(await page.evaluate(()=>{const r=App.state.current;return r.analysis[Sprout.position(r).fen()].lines[0].mate;}),0);
+  // Capture the restored WebView frame before sending native pointer input.
+  await page.screenshot({path:path.join(out,'android-analysis-restored.png'),animations:'disabled'});
   await page.locator('[data-square="g7"]').click();await page.locator('[data-square="g6"]').click();await page.locator('[data-act="engineMove"]').click();
   await page.waitForFunction(()=>!App.state.busy&&App.state.branch.length===2,{},{timeout:60000});
   assert.equal(await page.evaluate(()=>App.state.current.moves.length),4);await page.locator('[data-act="saveBranch"]').click();

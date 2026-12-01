@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#FAF8F1">
+  <meta name="theme-color" content="#f7f6ef">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>奥斯卡你完了 · 每一步，都有收获</title>
   <link rel="stylesheet" href="style.css">
@@ -34,7 +34,7 @@
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
   </defs></svg>
   <div id="app"></div>
-  <dialog id="modal"><div id="modal-content"></div></dialog>
+  <dialog id="modal" aria-labelledby="modal-title"><div id="modal-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <input type="file" id="file-input" accept=".pgn,.fen,.json,.txt" hidden>
   <script src="../vendor/chess.min.js"></script>

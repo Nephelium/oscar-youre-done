@@ -1,6 +1,7 @@
 package com.jingjing.chesssprout
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -17,10 +18,23 @@ internal class PrefetchedVideoReader(context: Context,uri: Uri,startMs: Long): A
         private set
     @Volatile var codecName=""
         private set
+    // A frame can be reused only after the consumer has finished recognition.
+    private val available=ArrayBlockingQueue<Bitmap>(2)
+    private fun acquire(width:Int,height:Int):Bitmap {
+        val bitmap=available.poll()
+        if(bitmap!=null){
+            if(bitmap.width==width && bitmap.height==height)return bitmap
+            bitmap.recycle()
+        }
+        return Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+    }
+    @Synchronized fun release(bitmap:Bitmap){
+        if(stopped || !bitmap.isMutable || !available.offer(bitmap))bitmap.recycle()
+    }
     private val worker=Thread({
         var pending: VideoFrameReader.Frame?=null
         try {
-            VideoFrameReader(context,uri,startMs).use {reader->
+            VideoFrameReader(context,uri,startMs,::acquire).use {reader->
                 codecName=reader.codecName
                 while(!stopped) {
                     pending=reader.next{stopped}
@@ -58,5 +72,6 @@ internal class PrefetchedVideoReader(context: Context,uri: Uri,startMs: Long): A
         // Never release a codec from another thread while it is reading an image.
         worker.join(2000)
         drain()
+        synchronized(this){while(true)(available.poll()?:break).recycle()}
     }
 }

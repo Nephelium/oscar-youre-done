@@ -8,7 +8,8 @@ async function connect(){
   let port;
   try{
    const pid=run('shell','pidof','com.jingjing.chesssprout');port=run('forward','tcp:0','localabstract:webview_devtools_remote_'+pid);
-   const browser=await pw.chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:2500});
+   // Keep the device's existing WebView context. It has no desktop download manager.
+   const browser=await pw.chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:2500,noDefaults:true});
    const page=browser.contexts()[0]?.pages()[0];if(!page){await browser.close();throw Error('WebView not ready');}
    await page.waitForFunction(()=>window.App&&window.SproutHost,{},{timeout:5000});
    return {browser,page,port};

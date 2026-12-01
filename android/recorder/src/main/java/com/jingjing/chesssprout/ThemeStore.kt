@@ -20,14 +20,17 @@ class ThemeStore(private val context: Context) {
     }
     private fun combine(base: JSONObject?,profile: JSONObject): JSONObject {
         val merged=mutableMapOf<String,JSONObject>()
-        fun add(data: JSONObject?) {
-            if(data==null)return
-            val copy=JSONObject(data.toString());copy.remove("alternate")
+        // Template arrays are read-only here. Only the envelope needs an
+        // independent alternate link; serializing every float twice is costly.
+        fun addMode(data:JSONObject){
+            val copy=JSONObject()
+            for(key in data.keys())if(key!="alternate")copy.put(key,data.get(key))
             merged[copy.optString("appearance","light")]=copy
-            data.optJSONObject("alternate")?.let { alt ->
-                val extra=JSONObject(alt.toString());extra.remove("alternate")
-                merged[extra.optString("appearance","light")]=extra
-            }
+        }
+        fun add(data:JSONObject?){
+            if(data==null)return
+            addMode(data)
+            data.optJSONObject("alternate")?.let(::addMode)
         }
         add(base);add(profile)
         val mode=profile.optString("appearance","light")

@@ -15,9 +15,20 @@ with zipfile.ZipFile(apk) as archive:
         expected=gzip.decompress((root/f'review/assets/{stem}.json.gz').read_bytes())
         assert archive.read(profile)==expected, 'Missing/stale packaged recognition profile'
         checks[profile]=hashlib.sha256(expected).hexdigest()
-    pairs={f'assets/review/{name}':root/'review'/name for name in ['index.html','core.js','library.js','analysis-policy.js','battle-clock.js','ratings.js','demo-analysis.js','app.js','themes.js','board-motion.js','style.css','assets/oscar-panic.png']}
-    for piece in (root/'review/assets/pieces').iterdir():
-        if piece.suffix in ('.svg','.png'):pairs['assets/review/assets/pieces/'+piece.name]=piece
+    pairs={}
+    for source in (root/'review').rglob('*'):
+        if not source.is_file():
+            continue
+        name='assets/'+source.relative_to(root).as_posix()
+        art_source=source.parent==root/'review/assets/pieces' and any(
+            source.match(pattern) for pattern in ('sheet-*.png','board-sheet-*.png','*prompts.json')
+        )
+        if source.suffix=='.gz' and name[:-3] in checks:
+            continue  # Android packages the two verified profiles decompressed.
+        if source.suffix=='.md' or art_source:
+            assert name not in archive.namelist(), f'Packaged source material: {name}'
+        else:
+            pairs[name]=source
     pairs['res/drawable-nodpi-v4/oscar_panic.png']=root/'review/assets/oscar-panic.png'
     forbidden=[name for name in archive.namelist() if any(x in name.lower() for x in ['duolingo-game','duolingo-promotion','duolingo-install','.xapk','oscar-screenshot-fixture','official-day.jpg','official-night.jpg'])]
     assert not forbidden, f'Test material in main APK: {forbidden}'

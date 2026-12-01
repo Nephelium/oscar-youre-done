@@ -9,7 +9,7 @@ import android.media.MediaFormat
 import android.net.Uri
 
 /** Decode forward once, instead of seeking back to a keyframe at each sample. */
-class VideoFrameReader(context: Context,uri: Uri,startMs: Long): AutoCloseable {
+class VideoFrameReader(context: Context,uri: Uri,startMs: Long,private val output: ((Int,Int)->Bitmap)?=null): AutoCloseable {
     data class Frame(val bitmap: Bitmap,val timeMs: Long)
     private val extractor=MediaExtractor()
     private var decoder: MediaCodec?=null
@@ -67,7 +67,7 @@ class VideoFrameReader(context: Context,uri: Uri,startMs: Long): AutoCloseable {
                     if(info.size>0 && info.presentationTimeUs>=nextUs) {
                         val image=requireNotNull(codec.getOutputImage(index)){"Decoder does not expose YUV frames"}
                         val before=System.nanoTime()
-                        val bitmap=try{converter.convert(image,codec.getOutputFormat(index),rotation)}finally{image.close()}
+                        val bitmap=try{converter.convert(image,codec.getOutputFormat(index),rotation,output)}finally{image.close()}
                         convertedFrames++
                         conversionNs+=System.nanoTime()-before
                         val time=info.presentationTimeUs

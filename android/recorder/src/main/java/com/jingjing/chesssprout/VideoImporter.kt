@@ -55,8 +55,9 @@ object VideoImporter {
         profile?.let{recognizer.loadProfile(it)}
         val learner=BoardRecognizer(recognizer.blackBottom).apply{region=recognizer.region}
         if(learner.calibrate(frame)) {
-            recognizer.loadProfile(learner.profile());recognizer.region=learner.region;recognizer.blackBottom=learner.blackBottom
-            store.save(learner.profile())
+            val learned=learner.profile()
+            recognizer.loadProfile(learned);recognizer.region=learner.region;recognizer.blackBottom=learner.blackBottom
+            store.save(learned)
         } else require(recognizer.calibrated){"无法读取棋子样式"}
         val placement=recognizer.recognize(frame)?.placement
         require(placement!=null && '?' !in placement && placement.count{it=='K'}==1 && placement.count{it=='k'}==1) {
@@ -122,7 +123,9 @@ object VideoImporter {
                     val decoded=try{reader?.next(){cancelled}}catch(_: Exception){reader?.close();reader=null;null}
                     if(reader!=null && decoded==null)break
                     val frame=decoded?.bitmap?:if(!cancelled)readFrame(retriever,time) else null
-                    if(frame!=null)try {pipeline.process(frame)} finally {frame.recycle()}
+                    if(frame!=null)try {pipeline.process(frame)} finally {
+                        if(decoded!=null)requireNotNull(reader).release(frame) else frame.recycle()
+                    }
                     time=(decoded?.timeMs?:time)+200
                     val start=captureOptions.optLong("startMs")
                     state=JSONObject().put("state","processing").put("progress",(100*(time-start)/maxOf(1,duration-start)).coerceIn(0,100))

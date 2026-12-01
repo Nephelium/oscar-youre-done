@@ -117,9 +117,9 @@
     const hit = replays.get(key);
     if (hit) { replays.delete(key); replays.set(key, hit); return hit; }
     const g = new Chess(initialFen), rows = [Object.freeze({ply: 0, fen: g.fen(), repetitions:1})], ucis = [];
-    const counts = new Map([[repetitionKey(g,g.fen()),1]]);
+    const counts = new Map([[repetitionKey(g,rows[0].fen),1]]);
     inputs.forEach((input, i) => {
-      const before = g.fen(), moveNumber = Number(before.split(' ')[5]), m = move(g, input);
+      const moveNumber = Number(rows[i].fen.split(' ')[5]), m = move(g, input);
       if (!m) { const error = Error('第 ' + (i + 1) + ' 步无法合法重放。'); error.ply = i + 1; throw error; }
       ucis.push(uci(m));
       const fen = g.fen(), key = repetitionKey(g,fen), repetitions = (counts.get(key) || 0) + 1;
@@ -389,12 +389,19 @@
     const win=pa&&pb?pb.win-pa.win:null;
     return {cp,win,mateChanged:!!a&&!!b&&((Number.isFinite(a.mate)!==Number.isFinite(b.mate))||(Number.isFinite(a.mate)&&Number.isFinite(b.mate)&&Math.sign(a.mate)!==Math.sign(b.mate)))};
   }
+  function keyMoment(before,row) {
+    if(!before)return null;
+    const delta=evaluationChange(before.evaluation,row.evaluation);
+    if(!delta || !(Math.abs(delta.cp??0)>=150 || Math.abs(delta.win??0)>=15 || delta.mateChanged || row.mate))return null;
+    return {ply:row.ply,san:row.san,...delta,reason:row.mate?'将杀':delta.mateChanged?'将杀转折':Math.abs(delta.win??0)>=15?'胜率转折':'兵值转折'};
+  }
   function keyMoments(rows) {
-    return rows.slice(1).flatMap((r,i)=>{
-      const delta=evaluationChange(rows[i].evaluation,r.evaluation);
-      if(!delta || !(Math.abs(delta.cp??0)>=150 || Math.abs(delta.win??0)>=15 || delta.mateChanged || r.mate))return [];
-      return [{ply:r.ply,san:r.san,...delta,reason:r.mate?'将杀':delta.mateChanged?'将杀转折':Math.abs(delta.win??0)>=15?'胜率转折':'兵值转折'}];
-    });
+    const result=[];
+    for(let i=1;i<rows.length;i++){
+      const moment=keyMoment(rows[i-1],rows[i]);
+      if(moment)result.push(moment);
+    }
+    return result;
   }
   const PIECES={p:'兵',n:'马',b:'象',r:'车',q:'后',k:'王'},VALUES={p:1,n:3,b:3,r:5,q:9,k:0};
   function describeMove(m) {
@@ -412,7 +419,7 @@
       paragraphs.push(OPENING[row.ply-1].note);
       const pv=lineSan(row.fen,row.evaluation?.lines?.[0]?.pv,3);
       if(pv.length)paragraphs.push('引擎续着：'+pv.join(' ')+'。');
-      return {paragraphs,delta,key:keyMoments(rows).find(k=>k.ply===row.ply) || null};
+      return {paragraphs,delta,key:keyMoment(before,row)};
     }
     const game=new Chess(row.fen);
     if(row.move) {
@@ -444,7 +451,7 @@
       if(continuation.length)paragraphs.push('引擎预计的应对：'+continuation.join(' → ')+'。');
     }
     if(rows[index+1]?.captured)paragraphs.push('这条棋谱下一步：'+describeMove(rows[index+1])+'。');
-    const key=keyMoments(rows).find(k=>k.ply===row.ply)||null;
+    const key=keyMoment(before,row);
     if(key){const changes=[];if(delta?.cp!==null&&delta?.cp!==undefined)changes.push(sideName(side)+'评价'+(delta.cp>=0?'上升':'下降')+(Math.abs(delta.cp)/100).toFixed(2)+'兵');if(delta?.win!==null&&delta?.win!==undefined)changes.push('获胜概率'+(delta.win>=0?'上升':'下降')+Math.abs(delta.win).toFixed(1)+'个百分点');paragraphs.unshift('关键节点 · '+key.reason+'。'+(changes.length?changes.join('，')+'。':'')+(row.captured?'这一步涉及吃'+PIECES[row.captured]+'，结合后续应手看交换结果。':row.mate?'对方已无法解除将军。':row.check?'这步带将军，先看对方有哪些合法解将。':'建议对照推荐线，检查这一手留下的机会。'));}
     return {paragraphs,delta,key};
   }

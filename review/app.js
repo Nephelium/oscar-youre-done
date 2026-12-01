@@ -32,7 +32,7 @@
     modal('收藏到…',`<p class="modal-copy">${esc(r.title)}</p><div class="folder-list">${[{id:'favorite',name:'我的收藏'},...library.folders].map(f=>`<label class="check-label"><input type="checkbox" name="favorite-folder" value="${esc(f.id)}" ${(library.entries[id]||[]).includes(f.id)?'checked':''}>${esc(f.name)}</label>`).join('')}</div><div class="row"><input id="folder-name" type="text" maxlength="40" placeholder="新建收藏夹" aria-label="收藏夹名称">${button('新建','createFolder','small')}</div>`,button('保存收藏','saveFavorite','primary'));
   }
   function deleteDialog(id){const r=allStored().find(x=>x.id===id);if(!r)return;deleteId=id;modal('删除这篇手记？',`<p class="modal-copy">${esc(r.title)}</p><p class="notice">棋谱、分析、推演和对应的校对图片会一起删除。</p>`,button('保留','close')+button('删除手记','confirmDelete','danger'));}
-  function folderTools(){return `<div class="folder-tools"><select id="folder-filter" aria-label="筛选收藏夹"><option value="">全部手记</option><option value="favorite" ${folderFilter==='favorite'?'selected':''}>所有收藏</option>${library.folders.map(f=>`<option value="${esc(f.id)}" ${folderFilter===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select>${button('新建收藏夹','newFolder','small')}<span class="tiny muted">左滑手记可收藏或删除</span></div>`;}
+  function folderTools(){return `<div class="folder-tools"><select id="folder-filter" aria-label="筛选收藏夹"><option value="">全部手记</option><option value="favorite" ${folderFilter==='favorite'?'selected':''}>所有收藏</option>${library.folders.map(f=>`<option value="${esc(f.id)}" ${folderFilter===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select>${button('新建收藏夹','newFolder','small')}</div>`;}
 
   const isDemo = record => record?.id === 'oscar-demo-v1';
   const viewSide = () => flip ? 'b' : 'w';
@@ -132,7 +132,7 @@
   const isDark=()=>ChessThemes.dark(settings,systemDark);
   function applyAppearance(){
     ChessThemes.apply(settings,systemDark);
-    const dark=isDark();$('meta[name="theme-color"]')?.setAttribute('content',dark?'#162022':'#faf8f1');
+    const dark=isDark();$('meta[name="theme-color"]')?.setAttribute('content',dark?'#162022':'#f7f6ef');
     if(nativeAppearance!==dark&&host?.setAppearance){host.setAppearance(dark);nativeAppearance=dark;}
   }
   function updateSystemAppearance(value){systemDark=value;applyAppearance();if(!playing)render();}
@@ -188,10 +188,27 @@
   function persistView() {
     localStorage.setItem('sprout.view.v1',JSON.stringify(isDemo(current)&&route==='review'?{route:'home'}:{route,id:current?.id,trial:battleTrial?{at:battleTrial.at,base:battleTrial.base,moves:battleTrial.moves}:null,soloPractice,ply,branch,branchAt,branchPly,branchId,branchActive,correcting,correctionIssueIndex,flip,tab}));
   }
+  let dialogOrigin=null;
+  $('#modal').addEventListener('close',()=>{
+    if($('#modal').open)return;
+    videoDialog=false;
+    const origin=dialogOrigin;
+    dialogOrigin=null;
+    if(!origin||origin.route!==route||origin.record!==current?.id||document.activeElement!==document.body)return;
+    const replacement=[...document.querySelectorAll('#app button[data-act]')].find(button=>
+      !button.disabled&&origin.keys.every(([key,value])=>button.dataset[key]===value));
+    replacement?.focus({preventScroll:true});
+  });
   function modal(title, content, actions = '') {
+    if(!$('#modal').open){
+      const trigger=document.activeElement?.closest('#app button[data-act]');
+      dialogOrigin=trigger?{route,record:current?.id,keys:Object.entries(trigger.dataset)}:null;
+    }
     if(playing){stopPlayback();render();}
-    $('#modal-content').innerHTML=`<div class="modal-inner"><div class="modal-heading"><h2>${title}</h2><button class="icon-button" data-act="close" aria-label="关闭">${icon('close')}</button></div>${content}${actions?`<div class="modal-actions">${actions}</div>`:''}<p class="modal-error" role="alert" id="modal-error"></p></div>`;
-    if(!$('#modal').open) $('#modal').showModal();
+    $('#modal-content').innerHTML=`<div class="modal-inner"><div class="modal-heading"><h2 id="modal-title">${title}</h2><button class="icon-button" data-act="close" aria-label="关闭">${icon('close')}</button></div>${content}${actions?`<div class="modal-actions">${actions}</div>`:''}<p class="modal-error" role="alert" id="modal-error"></p></div>`;
+    const dialog=$('#modal');
+    if(!dialog.open) dialog.showModal();
+    else if(!dialog.contains(document.activeElement)) dialog.querySelector('[data-act="close"]').focus({preventScroll:true});
   }
   function closeModal() { $('#modal').close();videoDialog=false; }
   function updateOrderControls() {
@@ -221,7 +238,7 @@
     $('.order-status').textContent=reviewCardLabels[row.dataset.card]+'已移至第 '+index+' 位';
   }
   const brandMark=()=>'<span class="brand-mark"><img src="assets/oscar-panic.png" alt="奥斯卡抱头惊恐，黑王倒下"></span>';
-  function header() { return `<header class="topbar"><div class="brand">${brandMark()}<div><div class="brand-name">奥斯卡你完了</div><div class="brand-en">OSCAR, YOU’RE DONE</div></div></div><div class="offline"><span></span>在手机里，慢慢进步</div></header>`; }
+  function header() { return `<header class="topbar"><div class="brand">${brandMark()}<div><div class="brand-name">奥斯卡你完了</div><div class="brand-en">OSCAR, YOU’RE DONE</div></div></div></header>`; }
   function nav() { return `<nav class="bottom-nav" aria-label="主导航">${[['home','home','开始'],['games','book','手记'],['play','spark','下棋'],['growth','trend','成长'],['settings','tune','设置']].map(([r,i,t])=>`<button class="nav-button ${route===r?'active':''}" data-route="${r}" ${route===r?'aria-current="page"':''}>${icon(i)}<span>${t}</span></button>`).join('')}</nav>`; }
   function date(time) {return new Date(time).toLocaleDateString('zh-CN',{month:'short',day:'numeric'});}
   function card(r) {
@@ -236,24 +253,27 @@
   function home() {
     const unresolved=records.filter(r=>r.issues.some(i=>!i.resolved)).length;
     const analyzed=records.filter(r=>{const a=S.summary(r);return a.total>0&&a.analyzed===a.total;}).length;
-    return `${header()}<main class="page">${liveBanner()}${updateBanner()}${damagedNotice()}<section class="hero"><div class="hero-copy"><div class="eyebrow">A LITTLE BETTER, EVERY GAME</div><h1>下完一局，<br>再进步一点。</h1><p>留住双方的每一步，<br>下完，再慢慢看懂。</p>${host?.capabilities?.capture===false?button(icon('import')+'导入一局','import','primary'):button(icon('record')+'记录一局','record','primary')}</div><div class="hero-art" aria-hidden="true"><div class="art-disc"></div><div class="art-tiles"></div><span class="art-star">✧</span><img class="hero-knight" src="${pieceUrl('w','n')}" alt=""><div class="art-leaf">${icon('spark')}</div><div class="art-label">记谱 · 复盘 · 自由推演</div></div></section><div class="quick-actions"><button class="quick-card" data-act="import"><span class="quick-icon">${icon('import')}</span><span><strong>导入棋谱</strong><small>棋谱 / 截图 / 备份</small></span>${icon('next')}</button>${host?.capabilities?.video===false?`<button class="quick-card" data-route="play"><span class="quick-icon">${icon('spark')}</span><span><strong>和 AI 下棋</strong><small>六档棋力 · 下完复盘</small></span>${icon('next')}</button>`:`<button class="quick-card" data-act="video"><span class="quick-icon">${icon('video')}</span><span><strong>从录屏记谱</strong><small>下完再导入，也可以</small></span>${icon('next')}</button>`}<button class="quick-card" data-act="editPosition"><span class="quick-icon">${icon('plus')}</span><span><strong>摆局练习</strong><small>自定义局面 · 分析或试走</small></span>${icon('next')}</button></div>${eloHome()}<div class="stats"><div class="stat"><strong>${records.length}</strong><span>已存对局</span></div><div class="stat"><strong>${analyzed}</strong><span>完成分析</span></div><div class="stat"><strong>${unresolved}</strong><span>待校对</span></div></div><div class="section-heading"><h2>最近的棋局</h2><button class="text-button" data-route="games">全部对局 ${icon('next')}</button></div><div class="record-list">${records.length?records.slice(0,3).map(card).join(''):`<div class="empty-card">${icon('book')}<h3>第一局，从这里开始</h3><p>${host?.capabilities?.capture===false?'导入棋谱或截图，也可以与 AI 下棋。':'下棋前开启记录，结束后就能回看。'}</p></div>`}</div><div class="section-heading"><h2>先试一试</h2></div><button class="demo-card" data-act="demo">${icon('spark')}<div class="grow"><h3>18 回合的王翼攻势</h3><p>从开局到将杀，试试复盘与自由推演。</p></div>${icon('next')}</button>${legacyDemos.length?`<button class="text-button legacy-demos" data-act="legacyDemos">旧版演示与变化 · ${legacyDemos.length}</button>`:''}</main>${nav()}`;
+    return `${header()}<main class="page">${liveBanner()}${updateBanner()}${damagedNotice()}<section class="hero"><div class="hero-copy"><h1>下完一局，<br>再进步一点。</h1><p>留住双方的每一步，<br>下完，再慢慢看懂。</p>${host?.capabilities?.capture===false?button(icon('import')+'导入一局','import','primary'):button(icon('record')+'记录一局','record','primary')}</div><div class="hero-art" aria-hidden="true"><div class="art-disc"></div><div class="art-tiles"></div><img class="hero-knight" src="${pieceUrl('w','n')}" alt=""></div></section><div class="quick-actions"><button class="quick-card" data-act="import"><span class="quick-icon">${icon('import')}</span><span><strong>导入棋谱</strong><small>棋谱 / 截图 / 备份</small></span>${icon('next')}</button>${host?.capabilities?.video===false?`<button class="quick-card" data-route="play"><span class="quick-icon">${icon('spark')}</span><span><strong>和 AI 下棋</strong><small>六档棋力 · 下完复盘</small></span>${icon('next')}</button>`:`<button class="quick-card" data-act="video"><span class="quick-icon">${icon('video')}</span><span><strong>从录屏记谱</strong><small>从对局视频提取走法</small></span>${icon('next')}</button>`}<button class="quick-card" data-act="editPosition"><span class="quick-icon">${icon('plus')}</span><span><strong>摆局练习</strong><small>自定义局面 · 分析或试走</small></span>${icon('next')}</button></div>${eloHome()}${records.length?`<div class="stats"><div class="stat"><strong>${records.length}</strong><span>已存对局</span></div><div class="stat"><strong>${analyzed}</strong><span>完成分析</span></div><div class="stat"><strong>${unresolved}</strong><span>待校对</span></div></div><div class="section-heading"><h2>最近的棋局</h2><button class="text-button" data-route="games">全部对局 ${icon('next')}</button></div><div class="record-list">${records.slice(0,3).map(card).join('')}</div>`:''}<div class="section-heading"><h2>演示棋谱</h2></div><button class="demo-card" data-act="demo">${icon('spark')}<div class="grow"><h3>18 回合的王翼攻势</h3><p>从开局到将杀，试试复盘与自由推演。</p></div>${icon('next')}</button>${legacyDemos.length?`<button class="text-button legacy-demos" data-act="legacyDemos">旧版演示与变化 · ${legacyDemos.length}</button>`:''}</main>${nav()}`;
   }
   function gamesPage() {
     const selectedRecords=records.filter(r=>r.notebook===notebook&&(!folderFilter||(folderFilter==='favorite'?library.entries[r.id]?.length:library.entries[r.id]?.includes(folderFilter))));
-    return `${header()}<main class="page"><div class="page-heading"><div><h1>你的棋局手记</h1><p>完整对局，慢慢复盘。日常练习，随手记下。</p></div><button class="icon-button" data-act="import" aria-label="导入棋谱">${icon('plus')}</button></div>${liveBanner()}${damagedNotice()}<div class="notebook-tabs" role="tablist" aria-label="手记分类">${[['game','完整对局'],['practice','小练习']].map(([key,title])=>`<button role="tab" aria-selected="${notebook===key}" class="${notebook===key?'active':''}" data-act="notebook" data-book="${key}">${title}<span>${records.filter(r=>r.notebook===key).length}</span></button>`).join('')}</div>${folderTools()}${notebook==='practice'?button(icon('plus')+'摆局练习','editPosition','soft setup-entry'):''}<div class="record-list records-grid">${selectedRecords.length?selectedRecords.map(card).join(''):`<div class="empty-card">${icon('book')}<h3>${notebook==='practice'?'把好奇的局面留在这里':'还没有保存的完整对局'}</h3><p>${notebook==='practice'?'从练习题开始记录，或导入一张截图。':'记录一局，或者导入已有棋谱。'}</p></div>`}</div><div class="row" style="margin-top:22px">${button(icon('plus')+'手动记一局','new','soft')}${button(icon('export')+'导出备份','backup')}</div></main>${nav()}`;
+    return `${header()}<main class="page journal-page"><div class="page-heading"><div><h1>棋局手记</h1></div><button class="icon-button" data-act="import" aria-label="导入棋谱">${icon('plus')}</button></div>${liveBanner()}${damagedNotice()}<div class="notebook-tabs" role="tablist" aria-label="手记分类">${[['game','完整对局'],['practice','小练习']].map(([key,title])=>`<button role="tab" aria-selected="${notebook===key}" class="${notebook===key?'active':''}" data-act="notebook" data-book="${key}">${title}<span>${records.filter(r=>r.notebook===key).length}</span></button>`).join('')}</div>${folderTools()}${notebook==='practice'?button(icon('plus')+'摆局练习','editPosition','soft setup-entry'):''}<div class="record-list records-grid">${selectedRecords.length?selectedRecords.map(card).join(''):`<div class="empty-card">${icon('book')}<h3>${notebook==='practice'?'还没有小练习':'还没有完整对局'}</h3><p>${notebook==='practice'?'从练习题开始记录，或导入一张截图。':'记录一局，或者导入已有棋谱。'}</p></div>`}</div><div class="row" style="margin-top:22px">${button(icon('plus')+'手动记一局','new','soft')}${button(icon('export')+'导出备份','backup')}</div></main>${nav()}`;
   }
   function appearanceSettings() {
     const sample=(set)=>['k','q','r','b','n','p'].map((p,i)=>`<span><img src="${ChessThemes.url(set,i<3?'w':'b',p,isDark())}" alt=""></span>`).join('');
-    return `<section class="setting-card appearance-card"><h2>你的棋盘，你的风格</h2><p class="setting-intro">棋子和棋盘可以自由搭配。</p><label class="appearance-mode" for="appearance-mode"><strong>日夜模式</strong><select id="appearance-mode">${[['system','跟随系统'],['light','日间'],['dark','夜间']].map(([v,t])=>`<option value="${v}" ${(settings.appearance||'system')===v?'selected':''}>${t}</option>`).join('')}</select></label><h3 class="setting-label">棋子</h3><div class="piece-choices">${ChessThemes.pieces.map(p=>`<button class="theme-choice ${settings.pieceSet===p.id?'active':''}" data-act="pieceSet" data-value="${p.id}" aria-pressed="${settings.pieceSet===p.id}"><span class="piece-sample">${sample(p.id)}</span><span class="theme-name">${p.name}<small>${p.note}</small></span><span class="theme-check">${settings.pieceSet===p.id?'✓':''}</span></button>`).join('')}</div>${pieceSizeSettings()}<h3 class="setting-label">棋盘</h3><div class="board-choices">${ChessThemes.boards.map(b=>`<button class="board-choice ${settings.boardTheme===b.id?'active':''}" data-act="boardTheme" data-value="${b.id}" aria-pressed="${settings.boardTheme===b.id}"><span class="board-sample" style="--sample-light:${ChessThemes.colors(b.id,isDark())[0]};--sample-dark:${ChessThemes.colors(b.id,isDark())[1]}">${Array.from({length:8},(_,i)=>`<i style="${b.texture&&!isDark()?'background-image:url(assets/pieces/board-'+b.texture+'-'+([1,3,4,6].includes(i)?'dark':'light')+'.png);background-size:cover':''}">${[1,6].includes(i)?`<img src="${pieceUrl(i===1?'b':'w',i===1?'k':'n')}" alt="">`:''}</i>`).join('')}</span><strong>${b.name}</strong><small>${b.note}${settings.boardTheme===b.id?' · ✓':''}</small></button>`).join('')}</div></section>`;
+    return `<section class="setting-card appearance-card"><h2 id="setting-appearance" tabindex="-1">棋盘与棋子</h2><label class="appearance-mode" for="appearance-mode"><strong>日夜模式</strong><select id="appearance-mode">${[['system','跟随系统'],['light','日间'],['dark','夜间']].map(([v,t])=>`<option value="${v}" ${(settings.appearance||'system')===v?'selected':''}>${t}</option>`).join('')}</select></label><h3 class="setting-label">棋子</h3><div class="piece-choices">${ChessThemes.pieces.map(p=>`<button class="theme-choice ${settings.pieceSet===p.id?'active':''}" data-act="pieceSet" data-value="${p.id}" aria-pressed="${settings.pieceSet===p.id}"><span class="piece-sample">${sample(p.id)}</span><span class="theme-name">${p.name}<small>${p.note}</small></span><span class="theme-check">${settings.pieceSet===p.id?'✓':''}</span></button>`).join('')}</div>${pieceSizeSettings()}<h3 class="setting-label">棋盘</h3><div class="board-choices">${ChessThemes.boards.map(b=>`<button class="board-choice ${settings.boardTheme===b.id?'active':''}" data-act="boardTheme" data-value="${b.id}" aria-pressed="${settings.boardTheme===b.id}"><span class="board-sample" style="--sample-light:${ChessThemes.colors(b.id,isDark())[0]};--sample-dark:${ChessThemes.colors(b.id,isDark())[1]}">${Array.from({length:8},(_,i)=>`<i style="${b.texture&&!isDark()?'background-image:url(assets/pieces/board-'+b.texture+'-'+([1,3,4,6].includes(i)?'dark':'light')+'.png);background-size:cover':''}">${[1,6].includes(i)?`<img src="${pieceUrl(i===1?'b':'w',i===1?'k':'n')}" alt="">`:''}</i>`).join('')}</span><strong>${b.name}</strong><small>${b.note}${settings.boardTheme===b.id?' · ✓':''}</small></button>`).join('')}</div></section>`;
   }
   function pieceSizeSettings(){
     return `<div class="piece-size-settings"><div class="row spread"><label for="piece-size"><strong>棋子大小</strong> <output id="piece-size-value">${ChessThemes.scale(settings)}%</output></label>${button('恢复默认','resetPieceSize','small')}</div><div class="piece-size-preview" aria-label="当前尺寸预览">${['wk','wq','wp','bk','bq','bp'].map((p,i)=>`<span class="size-cell ${i%2?'dark':''}"><img src="${pieceUrl(p[0],p[1])}" alt="${p[0]==='w'?'白':'黑'}${pieceNames[p[1]]}"></span>`).join('')}</div><input id="piece-size" type="range" min="85" max="125" step="1" value="${ChessThemes.scale(settings)}" aria-label="棋子大小"><div class="row spread tiny muted"><span>85% · 小巧</span><span>125% · 接近满格</span></div></div>`;
   }
-  function autoAnalysisSettings(){return `<section class="setting-card auto-analysis-settings"><div class="setting-row"><div class="grow"><strong>变化自动分析</strong><p>每走一步更新兵值、胜率与走法评价</p></div><button role="switch" aria-checked="${settings.autoAnalysis}" class="toggle ${settings.autoAnalysis?'on':''}" data-act="autoAnalysis" aria-label="变化自动分析"><span></span></button></div><div class="setting-row"><div class="grow"><strong>计算速度</strong><p>自适应：先快算，停下来后逐步加深</p></div><select id="auto-speed" aria-label="自动分析速度" ${settings.autoAnalysis?'':'disabled'}>${[['adaptive','自适应'],['fast','快速 · 0.2 秒'],['balanced','均衡 · 0.7 秒'],['deep','深入 · 1.8 秒']].map(([v,t])=>`<option value="${v}" ${v===settings.autoSpeed?'selected':''}>${t}</option>`).join('')}</select></div><div class="setting-row"><div class="grow"><strong>深度上限</strong><p>自适应最多约 7 秒计算量</p></div><select id="auto-depth" aria-label="自动分析深度上限" ${settings.unlimitedAnalysis||!settings.autoAnalysis?'disabled':''}>${[12,16,20,24,28].map(n=>`<option value="${n}" ${n===settings.autoDepth?'selected':''}>${n} 层</option>`).join('')}</select></div><div class="setting-row"><div class="grow"><strong>持续分析，不限深度</strong><p>持续更新当前局面；离开复盘或进入后台即停止</p></div><button role="switch" aria-checked="${settings.unlimitedAnalysis}" class="toggle ${settings.unlimitedAnalysis?'on':''}" data-act="unlimitedAnalysis" aria-label="持续分析，不限深度" ${settings.autoAnalysis?'':'disabled'}><span></span></button></div></section>`;}
+  function autoAnalysisSettings(){return `<section class="setting-card auto-analysis-settings"><h2 id="setting-analysis" tabindex="-1">复盘分析</h2><div class="setting-row"><div class="grow"><strong>变化自动分析</strong><p>每走一步更新兵值、胜率与走法评价</p></div><button role="switch" aria-checked="${settings.autoAnalysis}" class="toggle ${settings.autoAnalysis?'on':''}" data-act="autoAnalysis" aria-label="变化自动分析"><span></span></button></div><div class="setting-row"><div class="grow"><strong>计算速度</strong><p>自适应：先快算，停下来后逐步加深</p></div><select id="auto-speed" aria-label="自动分析速度" ${settings.autoAnalysis?'':'disabled'}>${[['adaptive','自适应'],['fast','快速 · 0.2 秒'],['balanced','均衡 · 0.7 秒'],['deep','深入 · 1.8 秒']].map(([v,t])=>`<option value="${v}" ${v===settings.autoSpeed?'selected':''}>${t}</option>`).join('')}</select></div><div class="setting-row"><div class="grow"><strong>深度上限</strong><p>自适应最多约 7 秒计算量</p></div><select id="auto-depth" aria-label="自动分析深度上限" ${settings.unlimitedAnalysis||!settings.autoAnalysis?'disabled':''}>${[12,16,20,24,28].map(n=>`<option value="${n}" ${n===settings.autoDepth?'selected':''}>${n} 层</option>`).join('')}</select></div><div class="setting-row"><div class="grow"><strong>持续分析，不限深度</strong><p>持续更新当前局面；离开复盘或进入后台即停止</p></div><button role="switch" aria-checked="${settings.unlimitedAnalysis}" class="toggle ${settings.unlimitedAnalysis?'on':''}" data-act="unlimitedAnalysis" aria-label="持续分析，不限深度" ${settings.autoAnalysis?'':'disabled'}><span></span></button></div><div class="setting-row"><div class="grow"><strong>分析用时</strong><p>每个局面的搜索时间，越久越充分</p></div><select id="budget" aria-label="分析用时">${[[600,'轻快 · 0.6 秒'],[1500,'细看 · 1.5 秒'],[3500,'深入 · 3.5 秒']].map(([n,t])=>`<option value="${n}" ${settings.budget===n?'selected':''}>${t}</option>`).join('')}</select></div></section>`;}
   const appVersion=(()=>{if(!host)return '';try{return String(JSON.parse(host.status()).version||'');}catch(_){return '';}})();
   function settingsPage() {
-    return `${header()}<main class="page"><div class="page-heading"><div><h1>按自己的节奏</h1><p>棋谱与分析，保存在这台设备里。</p></div></div>${updateSettings()}${appearanceSettings()}${autoAnalysisSettings()}<section class="setting-card"><div class="setting-row"><div class="grow"><strong>对战允许悔棋</strong><p>退回自己上一手之前，同时撤回对方应手</p></div><button role="switch" aria-checked="${!!settings.allowUndo}" class="toggle ${settings.allowUndo?'on':''}" data-act="allowUndo" aria-label="对战允许悔棋"><span></span></button></div></section><section class="setting-card"><div class="setting-row"><div class="grow"><strong>走子动画</strong><p>平滑移动棋子，方便看清每一步</p></div><button role="switch" aria-checked="${!!settings.animation}" class="toggle ${settings.animation?'on':''}" data-act="animation" aria-label="走子动画"><span></span></button></div>${nativeIOS?'':`<div class="setting-row"><div class="grow"><strong>走子识别提示</strong><p>每次记到走法或撤回时短暂提示</p>${host&&!JSON.parse(host.status()).overlay?button("开启连续提示权限","overlay","small"):""}</div><button role="switch" aria-checked="${!!settings.moveFeedback}" class="toggle ${settings.moveFeedback?'on':''}" data-act="moveFeedback" aria-label="走子识别提示"><span></span></button></div>`}<div class="setting-row"><div class="grow"><strong>分析用时</strong><p>每个局面的搜索时间，越久越充分</p></div><select id="budget" aria-label="分析用时">${[[600,'轻快 · 0.6 秒'],[1500,'细看 · 1.5 秒'],[3500,'深入 · 3.5 秒']].map(([n,t])=>`<option value="${n}" ${settings.budget===n?'selected':''}>${t}</option>`).join('')}</select></div>${nativeIOS?'':`<div class="setting-row"><div class="grow"><strong>记录时的小悬浮按钮</strong><p>可选，也可以从通知栏暂停与结束</p></div>${button('去设置','overlay','small')}</div>`}<div class="setting-row"><div class="grow"><strong>保存一份棋谱备份</strong><p>包含手记、分析、推演与 Elo 历史</p></div><button class="icon-button" data-act="backup" aria-label="导出备份">${icon('export')}</button></div><div class="setting-row"><div class="grow"><strong>恢复备份 / 导入棋谱</strong><p>导入为副本，保留已有对局</p></div><button class="icon-button" data-act="import" aria-label="导入备份">${icon('import')}</button></div></section><section class="setting-card" style="margin-top:18px"><h3>表现分怎样计算？</h3><p class="analysis-copy" style="margin-top:10px">根据自己每步的局面评价损失计算：100 × exp(−平均损失 / 250)，损失以百分之一兵为单位，每步最多计 2000。它是奥斯卡你完了的复盘指标。尚未分析完整时，会显示已分析手数。</p><p class="analysis-copy" style="margin-top:8px">局面分数随棋盘底部颜色切换视角。正数表示该方占优，负数表示该方落后；M 表示将杀距离。翻转棋盘也会切换该方的表现统计。</p><p class="analysis-copy" style="margin-top:8px">棋子角标与棋谱采用同一套评级：书本表示已收录的开局理论走法，★ 表示引擎首选，! 表示好棋，✓ 表示稳健，?! / ? / ?? 表示逐级增加的评价损失。</p></section><div class="about-mark">${brandMark()}</div><p class="about-copy">奥斯卡你完了${appVersion?' '+esc(appVersion):''} · 离线记谱与复盘<br>chess.js · chesslib · Stockfish<br><button class="text-button" data-act="licenses">开源组件与许可</button></p></main>${nav()}`;
+    const sections=[['appearance','外观'],['analysis','分析'],['play','对战与记录'],['data','数据']];
+    const shortcuts=sections.map(([id,name])=>`<button data-act="jumpSetting" data-section="${id}">${name}</button>`).join('');
+    return `${header()}<main class="page settings-page"><div class="page-heading"><h1>设置</h1></div><nav class="settings-shortcuts" aria-label="设置分组">${shortcuts}</nav>${appearanceSettings()}${autoAnalysisSettings()}<section class="setting-card"><h2 id="setting-play" tabindex="-1">对战与记录</h2><div class="setting-row"><div class="grow"><strong>对战允许悔棋</strong><p>退回自己上一手之前，同时撤回对方应手</p></div><button role="switch" aria-checked="${!!settings.allowUndo}" class="toggle ${settings.allowUndo?'on':''}" data-act="allowUndo" aria-label="对战允许悔棋"><span></span></button></div><div class="setting-row"><div class="grow"><strong>走子动画</strong><p>平滑移动棋子，方便看清每一步</p></div><button role="switch" aria-checked="${!!settings.animation}" class="toggle ${settings.animation?'on':''}" data-act="animation" aria-label="走子动画"><span></span></button></div>${nativeIOS?'':`<div class="setting-row"><div class="grow"><strong>走子识别提示</strong><p>每次记到走法或撤回时短暂提示</p>${host&&!JSON.parse(host.status()).overlay?button("开启连续提示权限","overlay","small"):""}</div><button role="switch" aria-checked="${!!settings.moveFeedback}" class="toggle ${settings.moveFeedback?'on':''}" data-act="moveFeedback" aria-label="走子识别提示"><span></span></button></div>`}${nativeIOS?'':`<div class="setting-row"><div class="grow"><strong>记录时的小悬浮按钮</strong><p>可选，也可以从通知栏暂停与结束</p></div>${button('去设置','overlay','small')}</div>`}</section><section class="setting-card"><h2 id="setting-data" tabindex="-1">棋谱与备份</h2><div class="setting-row"><div class="grow"><strong>保存一份棋谱备份</strong><p>包含手记、分析、推演与 Elo 历史</p></div><button class="icon-button" data-act="backup" aria-label="导出备份">${icon('export')}</button></div><div class="setting-row"><div class="grow"><strong>恢复备份 / 导入棋谱</strong><p>导入为副本，保留已有对局</p></div><button class="icon-button" data-act="import" aria-label="导入备份">${icon('import')}</button></div></section><section class="setting-card" style="margin-top:18px"><h3>表现分怎样计算？</h3><p class="analysis-copy" style="margin-top:10px">根据自己每步的局面评价损失计算：100 × exp(−平均损失 / 250)，损失以百分之一兵为单位，每步最多计 2000。它是奥斯卡你完了的复盘指标。尚未分析完整时，会显示已分析手数。</p><p class="analysis-copy" style="margin-top:8px">局面分数随棋盘底部颜色切换视角。正数表示该方占优，负数表示该方落后；M 表示将杀距离。翻转棋盘也会切换该方的表现统计。</p><p class="analysis-copy" style="margin-top:8px">棋子角标与棋谱采用同一套评级：书本表示已收录的开局理论走法，★ 表示引擎首选，! 表示好棋，✓ 表示稳健，?! / ? / ?? 表示逐级增加的评价损失。</p></section>${updateSettings()}<div class="about-mark">${brandMark()}</div><p class="about-copy">奥斯卡你完了${appVersion?' '+esc(appVersion):''} · 离线记谱与复盘<br>chess.js · chesslib · Stockfish<br><button class="text-button" data-act="licenses">开源组件与许可</button></p></main>${nav()}`;
   }
+  const playDraft={skill:3,side:'w',time:'10'};
   const levels=[[0,'轻松'],[3,'入门'],[7,'进阶'],[12,'挑战'],[17,'高手'],[20,'全力']];
   let battle=null,battleThinking=false,battleToken=0,battleError='',lastClockSave=0;
   try{const b=JSON.parse(localStorage.getItem('sprout.battle.v1')||'null');if(b&&typeof b.id==='string'&&['w','b'].includes(b.side)&&levels.some(([n])=>n===b.skill)){battle=b;battle.clock=BattleClock.restore(b.clock);}}catch(_){}
@@ -293,7 +313,7 @@
   }
   function playPage(){
     const r=battle&&records.find(r=>r.id===battle.id);
-    if(!r)return `${header()}<main class="page play-setup"><div class="page-heading"><div><h1>和 Stockfish 下盘棋</h1><p>选一个适合自己的等级，下完直接复盘。</p></div></div><section class="setting-card"><h2>这次挑战哪个等级？</h2><div class="level-options">${levels.map(([n,t],i)=>`<label><input type="radio" name="play-level" value="${n}" ${i===1?'checked':''}><span><b>${t}</b><small>等级 ${i+1}</small></span></label>`).join('')}</div><label class="field">你执哪一方？</label><div class="side-options"><label class="side-option"><input type="radio" name="play-side" value="w" checked><img src="${pieceUrl('w','k')}" alt="">白方先行</label><label class="side-option"><input type="radio" name="play-side" value="b"><img src="${pieceUrl('b','k')}" alt="">黑方后行</label></div><label class="field" for="play-time">每方用时</label><select id="play-time" class="full">${BattleClock.presets.map(p=>`<option value="${p.id}" ${p.id==='10'?'selected':''}>${p.name}</option>`).join('')}</select>${button('开始对战','startBattle','primary full')}<p class="notice">六档使用 Stockfish 的棋力等级，不换算为 Elo。每一步自动保存。离开对战或进入后台会暂停计时。</p></section></main>${nav()}`;
+    if(!r)return `${header()}<main class="page play-setup"><div class="page-heading"><div><h1>和 Stockfish 下棋</h1></div></div><section class="setting-card"><h2>对手棋力</h2><div class="level-options">${levels.map(([n,t],i)=>`<label><input type="radio" name="play-level" value="${n}" ${playDraft.skill===n?'checked':''}><span><b>${t}</b><small>等级 ${i+1}</small></span></label>`).join('')}</div><label class="field">你执哪一方？</label><div class="side-options"><label class="side-option"><input type="radio" name="play-side" value="w" ${playDraft.side==='w'?'checked':''}><img src="${pieceUrl('w','k')}" alt="">白方先行</label><label class="side-option"><input type="radio" name="play-side" value="b" ${playDraft.side==='b'?'checked':''}><img src="${pieceUrl('b','k')}" alt="">黑方后行</label></div><label class="field" for="play-time">每方用时</label><select id="play-time" class="full">${BattleClock.presets.map(p=>`<option value="${p.id}" ${p.id===playDraft.time?'selected':''}>${p.name}</option>`).join('')}</select>${button('开始对战','startBattle','primary full')}<p class="notice">六档使用 Stockfish 的棋力等级，不换算为 Elo。每一步自动保存。离开对战或进入后台会暂停计时。</p></section></main>${nav()}`;
     current=r;ply=r.moves.length;branchActive=false;selected=viewGame().turn()===battle.side?selected:null;
     const g=viewGame(),ended=battle.ended||g.game_over(),turn=g.turn()===battle.side;
     return `${header()}<main class="page battle-page"><div class="page-heading"><div><h1>Stockfish · ${levels.find(x=>x[0]===battle.skill)[1]}</h1><p>你执${battle.side==='w'?'白':'黑'} · ${r.moves.length} 步 · 自动保存</p></div>${button('复盘','battleReview','small')}</div><div class="battle-grid"><section class="battle-board"><div class="board-toolbar"><span class="turn-chip">${ended?'对局已结束':battleThinking?'Stockfish 正在思考…':turn?'轮到你走':battleError?'应手待重试':'轮到 Stockfish'}</span><button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转</button></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></section><section class="battle-panel">${battleClocks()}<div class="battle-status" role="status">${ended?esc(battle.endReason||(r.result==='*'?'已收好棋谱，可以开始复盘':r.result==='1/2-1/2'?'和棋':r.result==='1-0'?'白方获胜':'黑方获胜')):!battle.clock.active?'已暂停 · 点继续对战恢复计时':battleError?esc(battleError):turn?'点选或拖动棋子，走出你的下一手。':'引擎正在准备应手。'}</div><div class="battle-moves">${S.timeline(r).slice(-8).filter(x=>x.san).map(x=>`<span>${x.moveNumber}${x.color==='w'?'.':'…'} ${esc(x.san)}</span>`).join('')}</div><div class="row battle-actions">${ended?button('再来一盘','newBattle','primary')+button('分析这盘棋','battleReview','soft'):button('推演','startBattleTrial','soft')+(battle.clock.active?button('暂停','suspendBattle','soft'):button(battleError?'重试并继续':'继续对战','resumeBattle','primary'))+button('认输','resignBattle','danger')+(settings.allowUndo?button('悔棋','undoBattle','soft',undoTarget()<0?'disabled':''):'')}</div></section></div></main>${nav()}`;
@@ -376,10 +396,10 @@
     const label=e=>e.at.slice(5,10).replace('-','/'),first=p.points[0],last=p.points.at(-1);
     return `<svg class="elo-curve" viewBox="0 0 600 220" role="img" aria-label="手动记录的 Elo 随时间变化曲线">${p.ticks.map(v=>{const y=180-(v-p.min)/(p.max-p.min)*150;return `<path d="M52 ${y}H572" stroke="#e4e8da"/><text x="42" y="${y+4}" text-anchor="end">${v}</text>`;}).join('')}<path d="M${first.x},180 ${p.points.map(e=>`L${e.x},${e.y}`).join(' ')} L${last.x},180Z" fill="#dce8bf" opacity=".55"/><polyline points="${p.points.map(e=>`${e.x},${e.y}`).join(' ')}" fill="none" stroke="#507c3e" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>${p.points.map(e=>`<g><circle cx="${e.x}" cy="${e.y}" r="${e.id===last.id?6:4}" fill="#507c3e" stroke="#fffefb" stroke-width="2"/><title>${esc(e.at.replace('T',' '))} · ${e.elo} Elo</title></g>`).join('')}<text x="52" y="211">${label(first)}</text>${p.points.length>1?`<text x="572" y="211" text-anchor="end">${label(last)}</text>`:''}</svg>`;
   }
-  function eloHome(){const last=ratings.at(-1);return `<button class="elo-home" data-route="growth"><span class="quick-icon">${icon('trend')}</span><span class="grow"><strong>${last?last.elo+' Elo':'记录当前 Elo'}</strong><small>${last?'最近记录 · '+esc(last.at.replace('T',' ')):'留一条属于自己的进步曲线'}</small></span>${icon('next')}</button>`;}
+  function eloHome(){const last=ratings.at(-1);return `<button class="elo-home" data-route="growth"><span class="quick-icon">${icon('trend')}</span><span class="grow"><strong>${last?last.elo+' Elo':'记录当前 Elo'}</strong><small>${last?'最近记录 · '+esc(last.at.replace('T',' ')):'查看等级分走势'}</small></span>${icon('next')}</button>`;}
   function growthPage(){
     const last=ratings.at(-1),first=ratings[0],delta=last?last.elo-first.elo:0;
-    return `${header()}<main class="page growth-page"><div class="page-heading"><div><div class="eyebrow">ONE MOVE AT A TIME</div><h1>Elo 成长手记</h1><p>记下分数，也记下认真下棋的日子。</p></div></div><section class="elo-panel"><div class="row spread"><div><span class="tiny muted">最近一次 Elo</span><div class="elo-current">${last?last.elo:'—'}<small>Elo</small></div></div>${button(icon('plus')+'记一笔','addRating','primary')}</div><div class="elo-meta"><span>${ratings.length} 条记录</span><span>${last?'较第一条 '+(delta>0?'+':'')+delta:'从今天开始'}</span>${last?'<span>最高 '+Math.max(...ratings.map(e=>e.elo))+'</span>':''}</div>${ratingChart()}<p class="tiny muted">手动记录多邻国分数，按记录时间排列。</p></section><div class="section-heading"><h2>每一次小进步</h2><button class="text-button" data-act="backup">导出备份 ${icon('export')}</button></div><div class="rating-list">${ratings.length?ratings.slice().reverse().map(e=>`<button class="rating-row" data-act="editRating" data-id="${esc(e.id)}"><span class="rating-dot"></span><span class="grow"><strong>${esc(e.at.replace('T',' '))}</strong>${e.note?`<small>${esc(e.note)}</small>`:''}</span><b>${e.elo}</b>${icon('next')}</button>`).join(''):'<p class="analysis-copy">下完一局，点“记一笔”录入当前分数。也可以补记以前的分数。</p>'}</div></main>${nav()}`;
+    return `${header()}<main class="page growth-page"><div class="page-heading"><div><h1>Elo 成长手记</h1></div></div><section class="elo-panel"><div class="elo-summary"><div class="row spread"><div><span class="tiny muted">最近一次 Elo</span><div class="elo-current">${last?last.elo:'—'}<small>Elo</small></div></div>${button(icon('plus')+'记一笔','addRating','primary')}</div><div class="elo-meta"><span>${ratings.length} 条记录</span>${last?`<span>累计 ${delta>0?'+':''}${delta}</span>`:''}${last?'<span>最高 '+Math.max(...ratings.map(e=>e.elo))+'</span>':''}</div></div>${ratingChart()}</section><div class="section-heading"><h2>分数记录</h2><button class="text-button" data-act="backup">导出备份 ${icon('export')}</button></div><div class="rating-list">${ratings.length?ratings.slice().reverse().map(e=>`<button class="rating-row" data-act="editRating" data-id="${esc(e.id)}"><span class="rating-dot"></span><span class="grow"><strong>${esc(e.at.replace('T',' '))}</strong>${e.note?`<small>${esc(e.note)}</small>`:''}</span><b>${e.elo}</b>${icon('next')}</button>`).join(''):'<p class="analysis-copy">下完一局，点“记一笔”录入当前分数。也可以补记以前的分数。</p>'}</div></main>${nav()}`;
   }
   function ratingDialog(entry){
     ratingEditId=entry?.id||null;
@@ -424,7 +444,14 @@
     return `<div class="branch-banner"><div class="row spread"><strong>${correcting?'补录棋谱':'当前变化'} · ${branchPly}/${branch.length} 步</strong><span class="tiny">${viewLabel()} · 兵值 / 胜率</span></div><div class="branch-steps">${list}</div><div class="row">${button(correcting?'保存校对':'保存变化',correcting?'saveCorrection':'saveBranch','small soft')}${button('回到实战','mainline','small')}${button('引擎应手','engineMove','small soft',(busy&&!autoAnalyzing)||reviewResult(viewGame())?'disabled':'')}</div></div>`;
   }
 
-  const curveObserver=new ResizeObserver(entries=>entries.forEach(({target})=>{if(target.isConnected)drawCurve(target);}));
+  const curveObserver=new ResizeObserver(entries=>{
+    for(const {target} of entries){
+      if(!target.isConnected)continue;
+      const {width,height}=target.getBoundingClientRect();
+      const drawn=target.viewBox.baseVal;
+      if(Math.abs(width-drawn.width)>.01||Math.abs(height-drawn.height)>.01)drawCurve(target);
+    }
+  });
   function movesHtml(rows) {
     let html='',number=null;
     for(const r of rows.slice(1)) {
@@ -475,10 +502,14 @@
     const cards={assessment,candidates,curve:`<div class="analysis-card" data-review-card="curve"><div class="row spread"><h3>局面起伏</h3><button class="text-button" data-tab="moves">查看棋谱 ${icon('next')}</button></div>${chart(rows)}</div>`};
     return settings.reviewCardOrder.map(id=>cards[id]).join('');
   }
+  function focusTransport(action){
+    const control=$(`.transport [data-act="${action}"]`);
+    if(control) (control.disabled?control.closest('.transport'):control).focus({preventScroll:true});
+  }
   function navigationHtml(){
     const at=activePly(),base=branchActive?branchAt:0,end=branchActive?branchAt+branch.length:current.moves.length;
     const nav=(act,label,symbol,disabled,cls='')=>`<button class="icon-button ${cls}" data-act="${act}" aria-label="${label}" title="${label}" ${disabled?'disabled':''}>${icon(symbol)}</button>`;
-    return `<div class="transport" role="group" aria-label="棋谱导航">${nav('first','回到起点','first',at===base)}${nav('prevKey','上一关键节点','prev-key',keyTarget(-1)===undefined,'key-navigation')}${nav('prev','上一步','back',at===base)}<span class="ply-counter">${branchActive?branchPly+' / '+branch.length+' 变化':ply+' / '+current.moves.length}</span>${nav('next','下一步','next',at===end,'primary-transport')}${nav('playKey','下一关键节点','next-key',keyTarget(1)===undefined,'key-navigation')}${nav('last','跳到终点','last',at===end)}</div>`;
+    return `<div class="transport" tabindex="-1" role="group" aria-label="棋谱导航">${nav('first','回到起点','first',at===base)}${nav('prevKey','上一关键节点','prev-key',keyTarget(-1)===undefined,'key-navigation')}${nav('prev','上一步','back',at===base)}<span class="ply-counter">${branchActive?branchPly+' / '+branch.length+' 变化':ply+' / '+current.moves.length}</span>${nav('next','下一步','next',at===end,'primary-transport')}${nav('playKey','下一关键节点','next-key',keyTarget(1)===undefined,'key-navigation')}${nav('last','跳到终点','last',at===end)}</div>`;
   }
   function captureSegmentsHtml() {
     const c=current.capture||{}, available=new Set(allStored().map(r=>r.id));
@@ -488,20 +519,35 @@
   }
   function reviewPage() {
     const g=viewGame(),rows=reviewRows(),sum=S.summary(current,viewSide(),rows),issues=current.issues.filter(i=>!i.resolved);
-    return `<main class="review-page"><header class="review-header"><button class="icon-button" data-act="home" aria-label="返回对局">${icon('back')}</button><div class="review-title grow"><h1>${esc(current.title)}</h1><p>${branchActive?(correcting?'校对棋谱':'自由推演'):esc(current.source)+' · '+current.moves.length+' 步'+(isDemo(current)?' · 不计入手记':'')}</p></div>${current.source==='自定义摆局'?button('自己练习','soloReset','small'):''}${isDemo(current)?'<span class="pill gray">演示</span>':button('管理','rename','small')}${button(icon('export')+'导出','export','small')}</header><div class="stats compact-stats"><div class="stat"><strong>${sum.score??'—'}</strong><span>${viewLabel()}表现分</span></div><div class="stat"><strong>${sum.mistakes}</strong><span>失误 / 严重失误</span></div><div class="stat"><strong>${sum.analyzed}/${sum.total}</strong><span>已分析的${viewLabel()}走法</span></div></div><div class="review-grid"><section class="board-section"><div class="board-toolbar"><span class="turn-chip">${turnCaption(g)}</span>${branchActive?'<span class="pill warn">'+(correcting?'补录中':'变化')+'</span>':''}<button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转棋盘</button></div><div class="board-wrap"><div class="evaluation-bar ${flip?'black-view':''}" aria-label="${viewLabel()}局面评价"><div class="evaluation-white" style="height:${g.in_checkmate()?(g.turn()===viewSide()?0:100):reviewResult(g)==='1/2-1/2'?50:numeric(current.analysis[g.fen()])===null?50:50+Math.tanh(numeric(current.analysis[g.fen()])/450)*46}%"></div></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></div><div class="board-caption"><span>${branchActive?'在棋盘上继续走子':selected?'选择落点':'点选棋子，试试另一种走法'}</span><span class="score-chip">${viewLabel()} ${positionScore(g,current.analysis[g.fen()])}</span></div>${navigationHtml()}${branchActive?branchPanel():branch.length?button('继续刚才的变化','resumeBranch','small soft resume-branch'):''}</section><section class="analysis-section">${captureSegmentsHtml()}${issues.length?`<div class="issue-card"><div class="grow"><strong>${issues.length} 处棋谱需要校对</strong><p>保留了对应画面，可从这里补录。</p></div>${button('查看','issues','small')}</div>`:''}<div class="review-tabs"><button class="review-tab ${tab==='analysis'?'active':''}" data-tab="analysis">复盘</button><button class="review-tab ${tab==='moves'?'active':''}" data-tab="moves">棋谱</button><button class="review-tab ${tab==='branches'?'active':''}" data-tab="branches">分支 <small>${current.branches.length}</small></button>${tab==='analysis'?'<button class="text-button order-cards" data-act="orderCards" aria-label="调整模块顺序">排序</button>':''}</div>${tab==='analysis'?analysisHtml(g,rows):tab==='moves'?`<div class="analysis-card"><div class="row spread"><h3>局面起伏</h3><span class="tiny muted">${viewLabel()}视角</span></div>${chart(rows)}<div class="row spread" style="margin-top:10px"><h3>实战棋谱</h3><button class="text-button" data-act="rename">改名</button></div><div class="move-list">${movesHtml(rows)}</div></div>`:`<div class="analysis-card"><h3>不同的走法，分别留下</h3><p class="tiny muted" style="margin-top:7px">新路线满 3 步自动保存 · ${viewLabel()}视角 · 显示各分支末步局面</p><div class="branch-list">${current.branches.length?current.branches.map((b,i)=>{const last=S.variationRows(current,b.at,b.moves).at(-1),prob=S.probabilities(last.evaluation,viewSide());return `<button class="branch-item ${branchId===b.id&&branchActive?'active':''}" data-branch="${i}"><div class="row spread"><strong>分支 ${i+1}</strong><span class="branch-values">${score(last.evaluation)} <small>兵值</small> · ${prob?prob.win.toFixed(1)+'%':'—'} <small>胜率</small></span></div><small>从实战第 ${b.at} 步分出 · ${b.moves.length} 步</small><p>${esc(S.lineSan(rows[b.at].fen,b.moves,8).join(' '))}</p></button>`;}).join(''):'<p class="tiny muted">新路线走满 3 步后自动保存，也可随时点击保存变化。</p>'}</div></div>`}</section></div></main>`;
+    return `<main class="review-page"><header class="review-header"><button class="icon-button" data-act="home" aria-label="返回对局">${icon('back')}</button><div class="review-title grow"><h1>${esc(current.title)}</h1><p>${branchActive?(correcting?'校对棋谱':'自由推演'):esc(current.source)+' · '+current.moves.length+' 步'+(isDemo(current)?' · 不计入手记':'')}</p></div>${current.source==='自定义摆局'?button('自己练习','soloReset','small'):''}${isDemo(current)?'<span class="pill gray">演示</span>':button('管理','rename','small')}${button(icon('export')+'导出','export','small')}</header><div class="stats compact-stats"><div class="stat"><strong>${sum.score??'—'}</strong><span>${viewLabel()}表现分</span></div><div class="stat"><strong>${sum.mistakes}</strong><span>失误 / 严重失误</span></div><div class="stat"><strong>${sum.analyzed}/${sum.total}</strong><span>已分析的${viewLabel()}走法</span></div></div><div class="review-grid"><section class="board-section"><div class="board-toolbar"><span class="turn-chip">${turnCaption(g)}</span>${branchActive?'<span class="pill warn">'+(correcting?'补录中':'变化')+'</span>':''}<button class="control-toggle ${settings.controls?'active':''}" data-act="controls" aria-pressed="${!!settings.controls}">控制格${settings.controls?' · 开':''}</button><button class="text-button" data-act="flip">${icon('flip')}翻转棋盘</button></div><div class="board-wrap"><div class="evaluation-bar ${flip?'black-view':''}" aria-label="${viewLabel()}局面评价"><div class="evaluation-white" style="height:${g.in_checkmate()?(g.turn()===viewSide()?0:100):reviewResult(g)==='1/2-1/2'?50:numeric(current.analysis[g.fen()])===null?50:50+Math.tanh(numeric(current.analysis[g.fen()])/450)*46}%"></div></div><div id="chessboard" class="chessboard" role="group" aria-label="国际象棋棋盘"></div></div><div class="board-caption"><span>${branchActive?'在棋盘上继续走子':selected?'选择落点':'点选棋子，试试另一种走法'}</span><span class="score-chip">${viewLabel()} ${positionScore(g,current.analysis[g.fen()])}</span></div>${navigationHtml()}${branchActive?branchPanel():branch.length?button('继续刚才的变化','resumeBranch','small soft resume-branch'):''}</section><section class="analysis-section">${captureSegmentsHtml()}${issues.length?`<div class="issue-card"><div class="grow"><strong>${issues.length} 处棋谱需要校对</strong><p>保留了对应画面，可从这里补录。</p></div>${button('查看','issues','small')}</div>`:''}<div class="review-tabs"><button class="review-tab ${tab==='analysis'?'active':''}" aria-pressed="${tab==='analysis'}" data-tab="analysis">复盘</button><button class="review-tab ${tab==='moves'?'active':''}" aria-pressed="${tab==='moves'}" data-tab="moves">棋谱</button><button class="review-tab ${tab==='branches'?'active':''}" aria-pressed="${tab==='branches'}" data-tab="branches">分支 <small>${current.branches.length}</small></button>${tab==='analysis'?'<button class="text-button order-cards" data-act="orderCards" aria-label="调整模块顺序">排序</button>':''}</div>${tab==='analysis'?analysisHtml(g,rows):tab==='moves'?`<div class="analysis-card"><div class="row spread"><h3>局面起伏</h3><span class="tiny muted">${viewLabel()}视角</span></div>${chart(rows)}<div class="row spread" style="margin-top:10px"><h3>实战棋谱</h3><button class="text-button" data-act="rename">改名</button></div><div class="move-list">${movesHtml(rows)}</div></div>`:`<div class="analysis-card"><h3>不同的走法，分别留下</h3><p class="tiny muted" style="margin-top:7px">新路线满 3 步自动保存 · ${viewLabel()}视角 · 显示各分支末步局面</p><div class="branch-list">${current.branches.length?current.branches.map((b,i)=>{const last=S.variationRows(current,b.at,b.moves).at(-1),prob=S.probabilities(last.evaluation,viewSide());return `<button class="branch-item ${branchId===b.id&&branchActive?'active':''}" data-branch="${i}"><div class="row spread"><strong>分支 ${i+1}</strong><span class="branch-values">${score(last.evaluation)} <small>兵值</small> · ${prob?prob.win.toFixed(1)+'%':'—'} <small>胜率</small></span></div><small>从实战第 ${b.at} 步分出 · ${b.moves.length} 步</small><p>${esc(S.lineSan(rows[b.at].fen,b.moves,8).join(' '))}</p></button>`;}).join(''):'<p class="tiny muted">新路线走满 3 步后自动保存，也可随时点击保存变化。</p>'}</div></div>`}</section></div></main>`;
   }
   function render() {
     if(drag)return;
     if(playing)return;
     const activeBoard=$('#chessboard');
-    if(!battleTrial&&(route==='play'||route==='review')&&current&&activeBoard?.dataset.record===current.id&&activeBoard.dataset.flip===String(flip)&&BoardMotion.isPlaying(activeBoard)&&activeBoard.dataset.fen===viewGame().fen()){clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;}
     const analysisScroll=$('.analysis-section')?.scrollTop||0,battleScroll=$('.battle-panel')?.scrollTop||0;
-    const scroll=window.scrollY,previous=BoardMotion.snapshot($('#chessboard'));
     const retainedCurve=(curveDrag||rangePointer!==null||document.activeElement?.id==='curve-scrub')?$('.curve-interaction'):null;
     frameRows=null;frameGame=null;frameBranchRows=null;frameOutcome=undefined;rendering=true;
-    try{renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve);}finally{rendering=false;frameGame=null;frameBranchRows=null;}
+    try{
+      let previous=null;
+      if(settings.animation&&!skipMotion&&current&&activeBoard&&(route==='review'||route==='play')){
+        const record=battleTrial?'trial-'+current.id:current.id;
+        if(activeBoard.dataset.record===record&&activeBoard.dataset.flip===String(flip)){
+          if(activeBoard.dataset.fen!==(battleTrial?.game||viewGame()).fen())previous=BoardMotion.snapshot(activeBoard);
+          else if(!battleTrial&&BoardMotion.isPlaying(activeBoard)){
+            clearTimeout(animationRenderTimer);animationRenderTimer=setTimeout(render,260);return;
+          }
+        }
+      }
+      renderFrame(analysisScroll,battleScroll,window.scrollY,previous,retainedCurve);
+    }finally{rendering=false;frameGame=null;frameBranchRows=null;}
   }
   function renderFrame(analysisScroll,battleScroll,scroll,previous,retainedCurve) {
+    const app=$('#app'), routeChanged=app.dataset.renderedRoute!==route;
+    const focusAction=$('.transport button:focus')?.dataset.act;
+    const focusField=!routeChanged&&document.activeElement?.matches('#app select[id],#app input[id]')?document.activeElement.id:null;
+    const focusTab=$('.review-tab:focus')?.dataset.tab;
+    const focusNav=$('.nav-button:focus')?.dataset.route;
     const focusedCell=$('#chessboard [data-square]:focus');
     const focusSquare=focusedCell?.closest('#chessboard')?.dataset.record===(battleTrial?'trial-'+current.id:current?.id) ? focusedCell?.dataset.square : null;
     applyAppearance();
@@ -525,9 +571,18 @@
       }
       updateAround($('#app'),fresh);
     }else $('#app').innerHTML=html;
+    app.dataset.renderedRoute=route;
+    if(routeChanged) app.querySelector('main')?.classList.add('page-enter');
     if((route==='review'||route==='play'&&battle&&records.some(r=>r.id===battle.id))&&current){
       renderBoard(focusSquare);
-      BoardMotion.play(previous,$('#chessboard'),settings.animation&&!skipMotion);skipMotion=false;
+      const board=$('#chessboard');
+      if(previous&&board){
+        const rows=route==='review'&&!soloPractice?activeRows():null;
+        const to=activePly(),from=previous.ply;
+        const adjacent=rows&&Math.abs(from-to)===1&&rows[from]?.fen===previous.fen&&rows[to]?.fen===board.dataset.fen;
+        BoardMotion.play(previous,board,true,{pairs:adjacent?BoardMotion.stepPairs(rows[Math.max(from,to)],from>to):null});
+      }
+      skipMotion=false;
       if(route==='review'&&!soloPractice&&!branchActive&&tab==='analysis'&&ply>0){
         const rows=reviewRows(),review=rows[ply].review;
         if(review&&!review.best&&review.loss>=90&&current.analysis[rows[ply-1].fen]?.lines?.[0]?.pv?.length){
@@ -539,6 +594,10 @@
     }
     curveObserver.disconnect();document.querySelectorAll('.curve').forEach(svg=>{drawCurve(svg);curveObserver.observe(svg);});
     if($('.analysis-section'))$('.analysis-section').scrollTop=analysisScroll;if($('.battle-panel'))$('.battle-panel').scrollTop=battleScroll;
+    if(focusField) document.getElementById(focusField)?.focus({preventScroll:true});
+    if(focusNav) $('.nav-button[aria-current="page"]')?.focus({preventScroll:true});
+    if(focusTab) $(`.review-tab[data-tab="${focusTab}"]`)?.focus({preventScroll:true});
+    if(focusAction) focusTransport(focusAction);
     window.scrollTo(0,scroll);persistView();
   }
   function renderBoard(focusSquare=$('#chessboard [data-square]:focus')?.dataset.square) {
@@ -554,18 +613,31 @@
     }
     const candidate=current.analysis[g.fen()]?.lines?.[0]?.pv?.[0];
     if(route==='review'&&!soloPractice&&candidate&&!selected){const coord=s=>{const f='abcdefgh'.indexOf(s[0]),r=8-Number(s[1]);return [((flip?7-f:f)+.5)*100,((flip?7-r:r)+.5)*100];},a=coord(candidate.slice(0,2)),b=coord(candidate.slice(2,4)),length=Math.hypot(b[0]-a[0],b[1]-a[1]),angle=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;squares.push(`<svg class="arrows" viewBox="0 0 800 800" aria-hidden="true"><path d="M0,-6.5 H${length-31} V-20 L${length},0 L${length-31},20 V6.5 H0 A6.5,6.5 0 0 1 0,-6.5 Z" transform="translate(${a[0]} ${a[1]}) rotate(${angle})" fill="#d89b36" opacity=".85"/></svg>`);}
-    element.dataset.fen=g.fen();element.dataset.record=battleTrial?'trial-'+current.id:current.id;element.dataset.flip=String(flip);
+    element.dataset.boardPly=activePly();element.dataset.fen=g.fen();element.dataset.record=battleTrial?'trial-'+current.id:current.id;element.dataset.flip=String(flip);
     element.innerHTML=squares.join('');
     if(focusSquare)element.querySelector(`[data-square="${focusSquare}"]`)?.focus({preventScroll:true});
   }
-  function openRecord(id,mode) {
+  let recordOrigin=null;
+  function openRecord(id,mode,origin=null) {
+    recordOrigin=origin;
     clearBattleTrial();pauseBattle();stopPlayback();clearTimeout(autoTimer);current=isDemo({id})?demoRecord:allStored().find(r=>r.id===id);if(!current)return;closeModal();
     soloPractice=current.source==='自定义摆局'&&mode!=='analysis';
     notebook=current.notebook;localStorage.setItem('sprout.notebook',notebook);
     curveBranches.clear();branchPickerOpen=false;curveTrackId=null;
     route='review';ply=0;branch=[];branchPly=0;branchId=null;branchActive=false;correcting=false;selected=null;flip=current.side==='b';tab='analysis';window.scrollTo(0,0);render();
   }
-  function leave() {if(soloPractice)savePracticeLine();soloPractice=false;stopPlayback();clearTimeout(autoTimer);pauseAnalysis();flushSaves();route=current?.source==='演示棋谱'?'home':'games';selected=null;refresh();window.scrollTo(0,0);render();}
+  function leave() {
+    if(soloPractice)savePracticeLine();
+    soloPractice=false;stopPlayback();clearTimeout(autoTimer);pauseAnalysis();flushSaves();
+    const origin=recordOrigin;
+    recordOrigin=null;
+    route=origin?.route||(current?.source==='演示棋谱'?'home':'games');
+    selected=null;refresh();window.scrollTo(0,0);render();
+    if(origin){
+      window.scrollTo(0,origin.scroll);
+      document.querySelector(`.record-card[data-open="${CSS.escape(origin.id)}"]`)?.focus({preventScroll:true});
+    }
+  }
   function goTo(n) {stopPlayback();pauseForNavigation();branchActive=false;correcting=false;selected=null;ply=Math.max(0,Math.min(current.moves.length,n));render();}
   function applyMove(input) {
     if(battleTrial) {
@@ -822,6 +894,12 @@
     openRecord(demoRecord.id);toast('已附整盘深度分析，试试下一步查看走法评价。');
   }
   const actions={
+    jumpSetting:e=>{
+      const heading=document.getElementById('setting-'+e.dataset.section);
+      if(!heading)return;
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:'start'});
+    },
     startBattleTrial,exitBattleTrial,trialUndo:()=>rewindTrial(false),trialReset:()=>rewindTrial(true),
     editPosition,soloReset:restartPractice,soloUndo:undoPracticeMove,
     soloAnalyze:()=>{savePracticeLine();soloPractice=false;selected=null;render();if(host)analyze(false);},
@@ -991,7 +1069,8 @@
     try {
       if(e.dataset.act){actions[e.dataset.act]?.(e);return;}
       if(e.dataset.route){stopPlayback();clearTimeout(autoTimer);if(e.dataset.route==='play'){enterPlay();return;}pauseBattle();route=e.dataset.route;refresh();window.scrollTo(0,0);render();return;}
-      if(e.dataset.open){if(Date.now()<suppressCardClick)return;const wrapper=e.closest('.record-swipe');if(wrapper?.classList.contains('open')){wrapper.classList.remove('open');return;}openRecord(e.dataset.open);return;}
+      if(e.dataset.open){if(Date.now()<suppressCardClick)return;const wrapper=e.closest('.record-swipe');if(wrapper?.classList.contains('open')){wrapper.classList.remove('open');return;}const origin=e.matches('#app .record-card')?{id:e.dataset.open,route,scroll:window.scrollY}:null;
+        openRecord(e.dataset.open,undefined,origin);return;}
     if(e.dataset.square){if(Date.now()>ignoreBoardClickUntil)squareClick(e.dataset.square);return;}
       if(e.dataset.savedBranch!==undefined){
         // Overlapping hit areas should select the closest visible point, not
@@ -1013,6 +1092,11 @@
     } catch(error){if($('#modal').open)$('#modal-error').textContent=error.message;else toast(error.message);}
   });
   document.addEventListener('input',event=>{if(event.target.id!=='piece-size')return;settings.pieceSizes={...settings.pieceSizes,[settings.pieceSet]:Number(event.target.value)};applyAppearance();$('#piece-size-value').textContent=ChessThemes.scale(settings)+'%';localStorage.setItem('sprout.settings.v1',JSON.stringify(settings));});
+  document.addEventListener('change',({target})=>{
+    if(target.name==='play-level')playDraft.skill=Number(target.value);
+    if(target.name==='play-side')playDraft.side=target.value;
+    if(target.id==='play-time')playDraft.time=target.value;
+  });
   document.addEventListener('change',event=>{if(event.target.id==='appearance-mode'){settings.appearance=event.target.value;localStorage.setItem('sprout.settings.v1',JSON.stringify(settings));render();}if(event.target.id==='auto-speed'||event.target.id==='auto-depth'){settings[event.target.id==='auto-speed'?'autoSpeed':'autoDepth']=event.target.id==='auto-speed'?event.target.value:Number(event.target.value);localStorage.setItem('sprout.settings.v1',JSON.stringify(settings));render();}if(event.target.id==='folder-filter'){folderFilter=event.target.value;render();}if(event.target.id==='budget'){settings.budget=Number(event.target.value);localStorage.setItem('sprout.settings.v1',JSON.stringify(settings));}});
   function seekVideoTime(time) {
     $('#video-time').value=time;
@@ -1095,7 +1179,9 @@
         renderBoard();
         BoardMotion.play(previous,$('#chessboard'),true,{duration:Math.max(16,Math.min(duration/distance,duration-elapsed)),pairs:BoardMotion.pathPairs(rows,shown,next)});
         shown=next;
+        const focusAction=$('.transport button:focus')?.dataset.act;
         $('.transport').outerHTML=navigationHtml();
+        if(focusAction) focusTransport(focusAction);
       }
       if(elapsed>=duration){finish();return;}
       playTimer=requestAnimationFrame(tick);

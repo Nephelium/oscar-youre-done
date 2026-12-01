@@ -40,7 +40,23 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
     var feedback=""
         private set
     /** Threefold repetition and 50 moves allow a claim; fivefold and 75 moves end the game. */
-    private fun forcedEnd()=tracker.board.isMated || PositionRules.automaticDraw(tracker.board)
+    private var adjudicatedTracker: CaptureTracker?=null
+    private var adjudicatedFen=""
+    private var adjudicatedResult="*"
+    private fun forcedResult():String {
+        val fen=tracker.confirmedFen
+        if(adjudicatedTracker!==tracker || adjudicatedFen!=fen){
+            val board=tracker.board
+            adjudicatedResult=when {
+                board.isMated -> if(board.sideToMove.toString()=="WHITE")"0-1" else "1-0"
+                PositionRules.automaticDraw(board) -> "1/2-1/2"
+                else -> "*"
+            }
+            adjudicatedTracker=tracker;adjudicatedFen=fen
+        }
+        return adjudicatedResult
+    }
+    private fun forcedEnd()=forcedResult()!="*"
     init {
         tracker.allowRollback=positionMode
         themeStore.load()?.let { recognizer.loadProfile(it) }
@@ -98,10 +114,11 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
             val learner=BoardRecognizer(recognizer.blackBottom).apply {region=recognizer.region}
             if(learner.calibrate(image)) {
                 attemptCalibration=false
-                recognizer.loadProfile(learner.profile());recognizer.region=learner.region
+                val learned=learner.profile()
+                recognizer.loadProfile(learned);recognizer.region=learner.region
                 recognizer.blackBottom=learner.blackBottom
                 game.put("side",if(recognizer.blackBottom)"b" else "w")
-                themeStore.save(learner.profile())
+                themeStore.save(learned)
             }
         }
         if(!recognizer.calibrated) {
@@ -136,7 +153,7 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
             message="练习局面已识别，请回本应用确认谁先走";return
         }
         var placement=observation.placement
-        var beforeFen=tracker.board.fen
+        var beforeFen=tracker.confirmedFen
         var change=tracker.accept(placement)
         if(change.kind in listOf("unmatched","ambiguous") && tracker.moves.isEmpty()) {
             val rotated=rotatePlacement(placement);val alternate=tracker.accept(rotated)
@@ -160,6 +177,7 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
                 }
             }
             "move","undo" -> {
+                adjudicatedTracker=null
                 attemptCalibration=false
                 unmatchedFrames=0;recovery=null
                 feedback=if(change.kind=="undo")"已识别撤回 ${change.removed.size} 步" else
@@ -179,9 +197,7 @@ class CapturePipeline(private val context: Context, options: JSONObject, val sou
                 val issues=game.getJSONArray("issues")
                 for(i in 0 until issues.length()) if(issues.getJSONObject(i).optInt("at")==tracker.moves.size-change.moves.size) issues.getJSONObject(i).put("resolved",true)
                 game.getJSONObject("capture").put("frames",frames).put("state","recording")
-                if(tracker.board.isMated) game.put("result",if(tracker.board.sideToMove.toString()=="WHITE") "0-1" else "1-0")
-                else if(PositionRules.automaticDraw(tracker.board)) game.put("result","1/2-1/2")
-                else game.put("result","*")
+                game.put("result",forcedResult())
                 message="已记录 $confirmedPlies 步"
                 if(!positionMode && !forcedEnd() && tracker.board.isDraw)message+=" · 可判和局面，对局若继续会接着记录"
                 lastIssue="";store.save(game)

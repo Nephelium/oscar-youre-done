@@ -22,7 +22,7 @@ internal class YuvFrameConverter {
     private val bLut=IntArray(256)
     private val redLut=IntArray(256*256)
     private val blueLut=IntArray(256*256)
-    fun convert(image: Image,format: MediaFormat,rotation: Int): Bitmap {
+    fun convert(image: Image,format: MediaFormat,rotation: Int,output: ((Int,Int)->Bitmap)?=null): Bitmap {
         require(image.format==ImageFormat.YUV_420_888)
         val crop=image.cropRect
         val scale=minOf(1.0,720.0/if(rotation%180==0)crop.width() else crop.height())
@@ -72,6 +72,11 @@ internal class YuvFrameConverter {
             val g=((c-guLut[u]-gvLut[v]+128) shr 8).coerceIn(0,255)
             pixels[row+x]=(0xff shl 24) or redLut[(luma shl 8) or v] or (g shl 8) or blueLut[(luma shl 8) or u]
           }
+        }
+        if(rotation%360==0 && output!=null){
+            val bitmap=output(width,height)
+            try {bitmap.setPixels(pixels,0,width,0,0,width,height);return bitmap}
+            catch(error:Exception){bitmap.recycle();throw error}
         }
         val bitmap=Bitmap.createBitmap(pixels,width,height,Bitmap.Config.ARGB_8888)
         if(rotation%360==0)return bitmap

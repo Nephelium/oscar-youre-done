@@ -8,7 +8,7 @@
     <img alt="Local Stockfish" src="https://img.shields.io/badge/Stockfish-on_device-66899b?style=flat-square" />
     <img alt="GPL v3" src="https://img.shields.io/badge/License-GPL_v3-b29435?style=flat-square" />
   </p>
-  <p><a href="https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.10"><b>下载 Android 安装包</b></a> · <a href="https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa"><b>下载 iPhone IPA（需自行签名）</b></a> · <a href="#开始使用">开始使用</a> · <a href="#从源码构建">从源码构建</a></p>
+  <p><a href="https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.4.0"><b>下载 Android 安装包</b></a> · <a href="https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa"><b>下载 iPhone IPA（需自行签名）</b></a> · <a href="#开始使用">开始使用</a> · <a href="#从源码构建">从源码构建</a></p>
 </div>
 
 ---
@@ -17,14 +17,14 @@
 
 把双方的走法留下来，交给本地 Stockfish。看局面变化、找更好的选择，再回到棋盘试自己的想法。
 
-**Android 最新版本：v1.3.10**（2026-11-30） · [更新说明](docs/oscar-release-1.3.10.md)
+**Android 最新版本：v1.4.0**（2026-12-01） · [更新说明](docs/oscar-release-1.4.0.md)
 
 | 平台 | 下载 | 运行环境 |
 | --- | --- | --- |
-| Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.10/oscar-youre-done-1.3.10.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
+| Android | [下载 APK](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.4.0/oscar-youre-done-1.4.0.apk) | Android 8.0+，ARM64 / x86_64，沿用测试签名 |
 | iPhone / iPad | [下载 IPA](https://github.com/Nephelium/oscar-youre-done/releases/download/v1.3.7/Oscar-iOS-1.3.7-build2-unsigned.ipa) | iOS 17.0+，arm64；使用电脑与自己的 Apple 账号签名安装 |
 
-在首页或「小练习」点「摆局练习」可摆放棋子、设置先走方和特殊权利，随后选择本地 Stockfish 分析或无提示的双边试走。人机对战也可点「推演」独立试走：实战照常计时，AI 照常应手。复盘页支持调整走法讲解、候选走法和局面起伏的顺序。理论走法改为逐手简评，分支浏览减少重复计算。本版修复了大于 500 篇的备份无法恢复、三次重复局面可能覆盖棋谱赛果的问题。iOS 同步源码，现有 IPA 为 1.3.7 构建 2。
+1.4.0 把首页、手记、下棋、成长和设置整理成同一套墨绿与暖白的棋谱手记。复盘可以连续走子，回到列表时会回到刚打开的那一局。成长页集中显示当前 Elo、最近一次变化和历史曲线。Android 改进了棋盘定位和录屏棋谱还原，同一份 67 个半回合的录屏在测试模拟器上的平均导入时间从 53.3 秒缩短至 43.0 秒。
 
 | 能力 | Android | iOS（模拟器已验证） |
 | --- | :---: | :---: |
@@ -36,11 +36,11 @@
 
 <p align="center">
   <img src="docs/images/home.png" width="31%" alt="开始记录与最近手记" />
-  <img src="docs/images/review.png" width="31%" alt="真实记录对局的 Stockfish 复盘" />
+  <img src="docs/images/review.png" width="31%" alt="内置演示棋谱的 Stockfish 复盘" />
   <img src="docs/images/growth.png" width="31%" alt="Elo 手动记录与成长曲线" />
 </p>
 
-<p align="center"><sub>复盘图来自模拟器真实对局。成长页分数为演示数据。</sub></p>
+<p align="center"><sub>复盘图使用应用内置的演示棋谱。首页手记与成长页分数均为演示数据。</sub></p>
 
 ## 能做什么
 
@@ -71,7 +71,7 @@
 
 ### Android
 
-1. 从 [v1.3.9 Release](https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.3.10) 下载 APK 并安装。最低 Android 8.0，支持 ARM64 与 x86_64。
+1. 从 [v1.4.0 Release](https://github.com/Nephelium/oscar-youre-done/releases/tag/v1.4.0) 下载 APK 并安装。最低 Android 8.0，支持 ARM64 与 x86_64。
 2. 点 **记录一局**，选棋盘底部颜色，授权本次屏幕采集。整个屏幕与仅共享多邻国都支持，随后点 **回到多邻国**。
 3. 自动定位棋盘后，确认走子会短暂提示，设置中可关闭。返回 App 可查看最近采集画面、调整识别范围。下完从通知栏、悬浮按钮或 App 内结束记录。
 4. 打开手记，点 **分析整盘**。点推荐变化或直接在棋盘走子，开始自己的推演。
